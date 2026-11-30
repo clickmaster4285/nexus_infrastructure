@@ -215,9 +215,10 @@ Do **not** install everything up front.
 | 3. Database | Docker Compose + Timescale | `docker compose up -d` (port 5433) | ✅ |
 | 4. DB ping | **pgx** + godotenv | `/health` → `{"ok":true,"db":"up"}` | ✅ |
 | 5. Schema | **goose** | `users` migration applied | ✅ |
-| 6. Queries | **sqlc** | `CreateUser` / `GetUserByEmail` | ← next |
-| 7. Auth | bcrypt + sessions | login/logout/me + cookie | later |
-| 8. Resources API | schema + sqlc + routes | All Servers pages | later |
+| 6. Queries | **sqlc** | `CreateUser` / `GetUserByEmail` | ✅ |
+| 7. Auth HTTP | bcrypt | `POST /auth/register`, `POST /auth/login` | ← next |
+| 8. Sessions | HTTP-only cookie | logout/me + protect routes | later |
+| 9. Resources API | schema + sqlc + routes | All Servers pages | later |
 
 ---
 
@@ -286,6 +287,48 @@ Inspect after `up`:
 cd backend/core
 sqlc generate
 ```
+
+### How to call generated queries (example: users)
+
+After `sqlc generate`, handlers use the pool like this:
+
+```go
+q := sqlc.New(pool)
+
+// Register path: store a HASH, never the plain password
+user, err := q.CreateUser(ctx, sqlc.CreateUserParams{
+    Email:        "a@b.com",
+    PasswordHash: hashed, // bcrypt output, never plain text
+    Name:         "Ada",
+})
+
+// Login path: load user, then compare plain password to PasswordHash with bcrypt
+user, err := q.GetUserByEmail(ctx, "a@b.com")
+```
+
+| Piece | Meaning |
+|---|---|
+| `pool` | pgx connection pool from `db.Connect` |
+| `sqlc.New(pool)` | Querier that runs the generated SQL |
+| `CreateUserParams` | Typed args for `$1, $2, $3` |
+| `hashed` | Result of `bcrypt.GenerateFromPassword(...)` |
+
+**Password rule**
+
+- DB column `password_hash` and sqlc’s `User.PasswordHash` are for **server-side** use (login compare).
+- Fine that `GetUserByEmail` returns `password_hash` to Go code.
+- **Never** put `password_hash` in JSON sent to the browser. In handlers, respond with a safe shape only, e.g. `{ "id", "email", "name" }` — strip the hash.
+
+```go
+// safe response example
+type publicUser struct {
+    ID    string `json:"id"`
+    Email string `json:"email"`
+    Name  string `json:"name"`
+}
+```
+
+Plain password exists only in the HTTP request body for a moment; hash it, then discard. Store only the hash.
 
 ---
 
