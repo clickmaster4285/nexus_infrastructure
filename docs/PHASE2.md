@@ -65,8 +65,8 @@ Optional polish still OK during Step 1:
 | **Axios** + **TanStack Query** (decided) | See [CONVENTIONS.md](CONVENTIONS.md) — do not use plain fetch/Redux for API |
 | `lib/api.ts`, `lib/auth-api.ts`, `hooks/useAuth.ts` | Shared client + `useLogin` / `useMe` / `useLogout` |
 | Login page | Wired to `useLogin()` (real `/auth/login`) |
-| Logout in shell | Still TODO — `useLogout()` + redirect `/login` |
-| `proxy.ts` (Next 16) | Still TODO — gate dashboard on session |
+| Logout in shell | ✅ header profile → `useLogout()` → `/login` |
+| `proxy.ts` (Next 16) | ✅ cookie + `/auth/me`; redirect to `/login` if invalid |
 | API reachability | **Approach 1 (current):** Axios → `NEXT_PUBLIC_API_URL` (e.g. `http://192.168.88.xx:5000`) + Go `CORS_ORIGINS`. |
 
 ### Cookie / CORS note (important)

@@ -123,8 +123,6 @@ OpenTelemetry traces/APM · dependency graph and root-cause analysis · anomaly 
 
 ## Next action
 
-**Step 1 (now):** wire the existing `/login` page to the Go auth API and prove login/logout in the browser. Do **not** start resources until Step 1 checklist in [docs/PHASE2.md](docs/PHASE2.md) is green.
-
-Then Step 2 (resources API) → Step 3 (All Servers UI).
+**Step 1:** login UI + logout + `proxy.ts` gating (frontend). Confirm checklist in [docs/PHASE2.md](docs/PHASE2.md), then Step 2 (resources API) → Step 3 (All Servers UI).
 
 Notes: [docs/PHASE2.md](docs/PHASE2.md) · [docs/BACKEND.md](docs/BACKEND.md) · [docs/LOCAL_INFRA.md](docs/LOCAL_INFRA.md).

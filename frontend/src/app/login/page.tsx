@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import type { Metadata } from "next";
 import { LoginView } from "@/components/login/login-view";
 
@@ -6,5 +7,9 @@ export const metadata: Metadata = {
 };
 
 export default function LoginPage() {
-  return <LoginView />;
+  return (
+    <Suspense fallback={<div className="min-h-svh bg-background" />}>
+      <LoginView />
+    </Suspense>
+  );
 }

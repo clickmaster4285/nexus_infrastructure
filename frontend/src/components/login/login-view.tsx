@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowRight, Eye, EyeOff, LoaderCircle, LockKeyhole, Mail, UserRound } from "lucide-react";
 import { useLogin } from "@/hooks/useAuth";
 import { getApiErrorMessage } from "@/lib/api";
@@ -15,17 +15,17 @@ const inputClass =
 
 function inputShell(hasError: boolean) {
   return cn(
-    "flex min-h-[2.875rem] items-center gap-[0.6875rem] rounded-[0.6875rem] border px-3.5 transition-[border-color,box-shadow,background] duration-150",
-    hasError
-      ? "border-[oklch(0.6422_0.1661_16.32)] bg-[oklch(0.9892_0.0055_3.33)] focus-within:shadow-[0_0_0_4px_rgb(223_90_105/0.12)]"
-      : "border-[oklch(0.9001_0.0249_257.65)] bg-white/85 focus-within:border-[oklch(0.6849_0.1503_257.39)] focus-within:bg-white focus-within:shadow-[0_0_0_4px_rgb(21_101_232/0.11)]",
+    "flex min-h-[2.875rem] items-center gap-[0.6875rem] rounded-[0.6875rem] border px-3.5 bg-card/85 transition-[border-color,box-shadow,background] duration-150 focus-within:bg-card focus-within:ring-2 focus-within:ring-ring/30",
+    hasError ? "border-destructive focus-within:ring-destructive/30" : "border-input focus-within:border-primary",
   );
 }
 
 export function LoginView() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const login = useLogin();
   const videoRef = useRef<HTMLVideoElement>(null);
+  const nextPath = searchParams.get("next") || "/overview/executive";
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -34,8 +34,8 @@ export function LoginView() {
   const [status, setStatus] = useState("");
 
   useEffect(() => {
-    router.prefetch("/overview/executive");
-  }, [router]);
+    router.prefetch(nextPath.startsWith("/") ? nextPath : "/overview/executive");
+  }, [router, nextPath]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -72,7 +72,7 @@ export function LoginView() {
     login.mutate(
       { email: email.trim(), password },
       {
-        onSuccess: () => router.push("/overview/executive"),
+        onSuccess: () => router.push(nextPath.startsWith("/") ? nextPath : "/overview/executive"),
         onError: (err) => setStatus(getApiErrorMessage(err, "Invalid email or password")),
       },
     );
@@ -151,7 +151,7 @@ export function LoginView() {
                 />
               </div>
               {errors.email ? (
-                <p className="text-[0.75rem] font-semibold text-[oklch(0.5621_0.1737_17.46)]" role="alert">
+                <p className="text-[0.75rem] font-semibold text-destructive" role="alert">
                   {errors.email}
                 </p>
               ) : null}
@@ -179,7 +179,7 @@ export function LoginView() {
                 <button
                   type="button"
                   className={cn(
-                    "-me-[0.4375rem] grid h-[1.875rem] w-[1.875rem] place-items-center rounded-[0.4375rem] text-[oklch(0.6152_0.0513_258.35)] hover:bg-[oklch(0.9678_0.0153_257.2)]",
+                    "-me-[0.4375rem] grid h-[1.875rem] w-[1.875rem] place-items-center rounded-[0.4375rem] text-muted-foreground hover:bg-muted hover:text-foreground",
                     focus,
                   )}
                   onClick={() => setShowPassword((v) => !v)}
@@ -189,7 +189,7 @@ export function LoginView() {
                 </button>
               </div>
               {errors.password ? (
-                <p className="text-[0.75rem] font-semibold text-[oklch(0.5621_0.1737_17.46)]" role="alert">
+                <p className="text-[0.75rem] font-semibold text-destructive" role="alert">
                   {errors.password}
                 </p>
               ) : null}
@@ -218,13 +218,16 @@ export function LoginView() {
             </button>
           </form>
 
-          <p className="mb-0 mt-3 flex items-center justify-center gap-1.5 text-[0.75rem] text-[oklch(0.4111_0.0589_265.17)]">
+          <p className="mb-0 mt-3 flex items-center justify-center gap-1.5 text-[0.75rem] text-muted-foreground">
             <LockKeyhole size={13} className="shrink-0" aria-hidden="true" />
             Encrypted connection. Your data is protected.
           </p>
 
           {status ? (
-            <p className="mt-2 text-center text-[0.75rem] font-semibold text-[oklch(0.507_0.0948_164.53)]" role="status">
+            <p
+              className="mt-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-center text-[0.75rem] font-semibold text-destructive"
+              role="alert"
+            >
               {status}
             </p>
           ) : null}

@@ -27,7 +27,7 @@ func main() {
 	defer pool.Close()
 
 	port := os.Getenv("PORT")
-	host := os.Getenv("HOSTNAME")
+	host := os.Getenv("HOST")
 	address := host+port
 
 	log.Printf("listening on %s", address)
