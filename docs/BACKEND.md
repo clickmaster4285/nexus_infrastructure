@@ -216,8 +216,8 @@ Do **not** install everything up front.
 | 4. DB ping | **pgx** + godotenv | `/health` → `{"ok":true,"db":"up"}` | ✅ |
 | 5. Schema | **goose** | `users` migration applied | ✅ |
 | 6. Queries | **sqlc** | `CreateUser` / `GetUserByEmail` | ✅ |
-| 7. Auth HTTP | bcrypt | `POST /auth/register`, `POST /auth/login` | ← next |
-| 8. Sessions | HTTP-only cookie | logout/me + protect routes | later |
+| 7. Auth HTTP | bcrypt | `POST /auth/register`, `POST /auth/login` | ✅ |
+| 8. Sessions | HTTP-only cookie | logout/me + protect routes | ← next |
 | 9. Resources API | schema + sqlc + routes | All Servers pages | later |
 
 ---

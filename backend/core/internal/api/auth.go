@@ -51,6 +51,12 @@ func handleRegister(pool *pgxpool.Pool) http.HandlerFunc {
 			http.Error(w, "could not create user (email taken?)", http.StatusConflict)
 			return
 		}
+
+		if err := createSessionForUser(w, r, q, user.ID); err != nil {
+			http.Error(w, "could not create session", http.StatusInternalServerError)
+			return
+		}
+
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(userToPublic(user))
@@ -78,7 +84,52 @@ func handleLogin(pool *pgxpool.Pool) http.HandlerFunc {
 			http.Error(w, "invalid email or password", http.StatusUnauthorized)
 			return
 		}
+
+		if err := createSessionForUser(w, r, q, user.ID); err != nil {
+			http.Error(w, "could not create session", http.StatusInternalServerError)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(userToPublic(user))
+	}
+}
+
+func handleMe(pool *pgxpool.Pool) http.HandlerFunc {
+	q := sqlc.New(pool)
+	return func(w http.ResponseWriter, r *http.Request) {
+		c, err := r.Cookie(sessionCookieName)
+		if err != nil || c.Value == "" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		sess, err := q.GetSessionByTokenHash(r.Context(), hashToken(c.Value))
+		if err != nil {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if sess.ExpiresAt.Valid && sess.ExpiresAt.Time.Before(time.Now()) {
+			_ = q.DeleteSessionByTokenHash(r.Context(), hashToken(c.Value))
+			clearSessionCookie(w)
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		user, err := q.GetUserByID(r.Context(), sess.UserID)
+		if err != nil {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(userToPublic(user))
+	}
+}
+
+func handleLogout(pool *pgxpool.Pool) http.HandlerFunc {
+	q := sqlc.New(pool)
+	return func(w http.ResponseWriter, r *http.Request) {
+		if c, err := r.Cookie(sessionCookieName); err == nil && c.Value != "" {
+			_ = q.DeleteSessionByTokenHash(r.Context(), hashToken(c.Value))
+		}
+		clearSessionCookie(w)
+		w.WriteHeader(http.StatusNoContent)
 	}
 }
