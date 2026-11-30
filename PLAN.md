@@ -84,16 +84,20 @@ Turn the prototype into a working product **one vertical slice at a time**, with
 
 ## Phase 2 – Backend foundation
 
-- [ ] Scaffold `backend/core` (Go module), `.env.example`, Docker Compose with Postgres/TimescaleDB + NATS
-- [ ] OpenAPI spec as the API contract; generate TS types for the frontend (replaces types in `frontend/src/mocks/*`)
-- [ ] `proto/` folder + first protobuf contract for a Python adapter (stub service with health check)
-- [ ] Database schema + migrations: organizations, users, roles, resources (servers/devices/sites), audit_events
-- [ ] Auth: login/logout/session, password hashing, protected API routes
-- [ ] Frontend: real login, a Next.js `proxy.ts` (Next 16's name for middleware) that redirects unauthenticated users to `/login`
-- [ ] Typed API client in `frontend/src/lib/api.ts` with a standard error envelope
-- [ ] Seed script that loads current mock data into the DB (so the UI looks the same)
+Ordered plan (auth first, then resources): **[docs/PHASE2.md](docs/PHASE2.md)**.
 
-**Done when:** a user can log in and the All Servers + Server Details pages load from the API.
+- [x] Scaffold `backend/core` (Go module), `.env.example`, Docker Compose with Postgres/TimescaleDB (NATS later)
+- [x] Auth API: register/login/logout/me, bcrypt, session cookie, `requireAuth`
+- [ ] **Step 1:** Connect existing login UI to auth API + `proxy.ts` / CORS (identity working in the browser)
+- [ ] **Step 2:** `resources` schema + `GET /api/resources`, `/api/resources/:id` + seed
+- [ ] **Step 3:** All Servers + Server Details fetch from API (other pages may stay on mocks)
+- [ ] Database schema continued: organizations, roles, audit_events (as needed)
+- [ ] Typed API client in `frontend/src/lib/api.ts` with a standard error envelope
+- [ ] OpenAPI spec; generate TS types (can follow Step 3)
+- [ ] `proto/` + first Python adapter stub (later)
+- [ ] Full seed script for remaining mock domains (later)
+
+**Done when:** a user can log in (real session) and the All Servers + Server Details pages load from the API.
 
 ## Phase 3 – First vertical slice: server → metrics → alert → incident
 
@@ -120,10 +124,8 @@ OpenTelemetry traces/APM · dependency graph and root-cause analysis · anomaly 
 
 ## Next action
 
-Phase 2 foundation is partly done: `backend/core` (chi, `/health`, pgx), Docker Timescale on **5433**, goose `users` table applied.
+**Step 1 (now):** wire the existing `/login` page to the Go auth API and prove login/logout in the browser. Do **not** start resources until Step 1 checklist in [docs/PHASE2.md](docs/PHASE2.md) is green.
 
-**Done:** register/login + sessions + `/auth/me` + `/auth/logout` + `requireAuth` middleware.
+Then Step 2 (resources API) → Step 3 (All Servers UI).
 
-**Now:** resources/servers schema + API (All Servers / Server Details).
-
-Notes: [docs/BACKEND.md](docs/BACKEND.md) · [docs/LOCAL_INFRA.md](docs/LOCAL_INFRA.md).
+Notes: [docs/PHASE2.md](docs/PHASE2.md) · [docs/BACKEND.md](docs/BACKEND.md) · [docs/LOCAL_INFRA.md](docs/LOCAL_INFRA.md).

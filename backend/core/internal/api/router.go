@@ -13,6 +13,7 @@ import (
 
 func NewRouter(pool *pgxpool.Pool) http.Handler {
 	r := chi.NewRouter()
+	r.Use(withCORS)
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
 

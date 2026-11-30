@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Eye, EyeOff, LockKeyhole, Mail, UserRound, LoaderCircle } from "lucide-react";
+import { useLogin } from "@/hooks/useAuth";
+import { getApiErrorMessage } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 const t = {
@@ -39,13 +41,14 @@ function MicrosoftMark() {
 
 export default function LoginPage() {
   const router = useRouter();
+  const login = useLogin();
   const illustrationVideoRef = useRef<HTMLVideoElement>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [errors, setErrors] = useState({ email: "", password: "" });
   const [status, setStatus] = useState("");
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const isSubmitting = login.isPending;
 
   useEffect(() => {
     router.prefetch("/overview/executive");
@@ -82,12 +85,26 @@ export default function LoginPage() {
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (isSubmitting) return;
-    setErrors({ email: "", password: "" });
-    setStatus("");
 
-    setIsSubmitting(true);
-    // Any credentials are accepted in this demo — straight to the overview.
-    router.push("/overview/executive");
+    const nextErrors = {
+      email: email.trim() ? "" : t.emailError,
+      password: password ? "" : t.passwordError,
+    };
+    setErrors(nextErrors);
+    setStatus("");
+    if (nextErrors.email || nextErrors.password) return;
+
+    login.mutate(
+      { email: email.trim(), password },
+      {
+        onSuccess: () => {
+          router.push("/overview/executive");
+        },
+        onError: (err) => {
+          setStatus(getApiErrorMessage(err, "Invalid email or password"));
+        },
+      },
+    );
   };
 
   const providerStatus = (provider: string) => setActionStatus(t.providerStatus.replace("{provider}", provider));

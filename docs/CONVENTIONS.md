@@ -26,9 +26,24 @@ const { items, status, reload, ...actions } = useThing(filters);
 // status: "loading" | "error" | "success"
 ```
 
-- The hook hides where data comes from. Today: mock store. Tomorrow: `fetch("/api/things")`. **Return shape must not change** when swapping.
+- The hook hides where data comes from. Today: mock store. Tomorrow: real API. **Return shape must not change** when swapping.
 - Mutations go through hook actions, never by editing mock arrays directly from a component.
 - Keep an error-forcing query param (e.g. `?alertsError=1`) for new hooks so the error UI can be checked.
+
+## HTTP + server state (Phase 2+)
+
+Decided stack for talking to the Go API:
+
+| Piece | Package / file | Role |
+|---|---|---|
+| HTTP | **axios** (`src/lib/api.ts`) | Shared client, `withCredentials: true` for session cookie |
+| Auth API | `src/lib/auth-api.ts` | `login` / `logout` / `getMe` / `register` |
+| Cache / mutations | **@tanstack/react-query** | `useLogin`, `useMe`, `useLogout` in `src/hooks/useAuth.ts` |
+| Provider | `AppProviders` in root layout | `QueryClientProvider` |
+
+- Do **not** add Redux for API auth/data.
+- Prefer React Query hooks for new live endpoints; keep existing mock `useX` return shapes when swapping internals.
+- `NEXT_PUBLIC_API_URL` defaults to `http://localhost:5000`. Go must allow that origin with credentials (`CORS_ORIGINS`).
 
 ## Styling
 

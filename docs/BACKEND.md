@@ -219,7 +219,9 @@ Do **not** install everything up front.
 | 7. Auth HTTP | bcrypt | `POST /auth/register`, `POST /auth/login` | ✅ |
 | 8. Sessions | HTTP-only cookie | login sets cookie; `/auth/me` + `/auth/logout` | ✅ |
 | 9. Auth middleware | `requireAuth` + `/api/protected` test | ✅ |
-| 10. Resources API | schema + sqlc + routes | All Servers pages | ← next |
+| 10. **Step 1** | Axios + React Query + login UI + CORS | in progress ([PHASE2.md](PHASE2.md)) |
+| 11. **Step 2** | Resources schema + API | after Step 1 |
+| 12. **Step 3** | All Servers / Details from API | after Step 2 |
 
 ---
 

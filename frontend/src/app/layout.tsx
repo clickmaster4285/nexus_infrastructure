@@ -1,12 +1,10 @@
 import type { Metadata } from "next";
 
+import { AppProviders } from "@/components/providers/app-providers";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: {
-    default: "Nexus — Infrastructure Monitor",
-    template: "%s — Nexus",
-  },
+  title:"Nexus — Infrastructure Monitor",
   description: "Infrastructure health and performance at a glance.",
   icons: {
     icon: "/nexus-mark.svg",
@@ -18,7 +16,9 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
-      <body>{children}</body>
+      <body>
+        <AppProviders>{children}</AppProviders>
+      </body>
     </html>
   );
 }
