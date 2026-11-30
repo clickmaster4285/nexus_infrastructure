@@ -43,7 +43,7 @@ Decided stack for talking to the Go API:
 
 - Do **not** add Redux for API auth/data.
 - Prefer React Query hooks for new live endpoints; keep existing mock `useX` return shapes when swapping internals.
-- `NEXT_PUBLIC_API_URL` defaults to `http://localhost:5000`. Go must allow that origin with credentials (`CORS_ORIGINS`).
+- **Approach 1 (current):** `NEXT_PUBLIC_API_URL` points at the Go API (e.g. `http://192.168.88.XX:5000`). Go `CORS_ORIGINS` must list the exact UI origin (`http://…:3000`).
 
 ## Styling
 

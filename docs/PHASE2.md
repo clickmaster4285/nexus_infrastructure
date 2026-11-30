@@ -67,7 +67,7 @@ Optional polish still OK during Step 1:
 | Login page | Wired to `useLogin()` (real `/auth/login`) |
 | Logout in shell | Still TODO — `useLogout()` + redirect `/login` |
 | `proxy.ts` (Next 16) | Still TODO — gate dashboard on session |
-| CORS | Go `withCORS` + `CORS_ORIGINS=http://localhost:3000`; frontend `NEXT_PUBLIC_API_URL` |
+| API reachability | **Approach 1 (current):** Axios → `NEXT_PUBLIC_API_URL` (e.g. `http://192.168.88.xx:5000`) + Go `CORS_ORIGINS`. |
 
 ### Cookie / CORS note (important)
 

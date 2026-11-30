@@ -26,13 +26,12 @@ func main() {
 	}
 	defer pool.Close()
 
-	addr := os.Getenv("HTTP_ADDR")
-	if addr == "" {
-		addr = ":5000"
-	}
+	port := os.Getenv("PORT")
+	host := os.Getenv("HOSTNAME")
+	address := host+port
 
-	log.Printf("listening on %s", addr)
-	if err := http.ListenAndServe(addr, api.NewRouter(pool)); err != nil {
+	log.Printf("listening on %s", address)
+	if err := http.ListenAndServe(address, api.NewRouter(pool)); err != nil {
 		log.Fatal(err)
 	}
 }

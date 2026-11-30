@@ -71,7 +71,6 @@ Turn the prototype into a working product **one vertical slice at a time**, with
 - [x] Rename 30 PascalCase component files to kebab-case (`git mv`, history kept)
 - [x] Fixed `<a>`→`<Link>` for internal links, removed `any` types, escaped JSX entities
 - [x] ~~ESLint, Vitest tests, CI workflow~~ – added then **removed on purpose** (keep plain TypeScript 7; no CI/testing for now)
-- [x] Move `allowedDevOrigins` to the `ALLOWED_DEV_ORIGINS` env variable (`.env.example` added)
 
 **Done:** typecheck and build pass; no duplicate routes or primitives.
 

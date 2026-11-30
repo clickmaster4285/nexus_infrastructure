@@ -257,7 +257,7 @@ goose -dir migrations postgres "$DATABASE_URL" down
 Typical:
 
 ```env
-HTTP_ADDR=:5000
+PORT=:5000
 DATABASE_URL=postgres://nexus:nexus@localhost:5433/nexus?sslmode=disable
 ```
 
