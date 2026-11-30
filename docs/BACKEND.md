@@ -1,11 +1,12 @@
 # Backend guide
 
-_Last updated: 2026-11-28_
+_Last updated: 2026-11-30_
 
 How the Nexus backend is structured, what each tool is for, and when to install things.
 Written for people who know MERN (Express + React) and are learning the Go stack.
 
 Roadmap context: [PLAN.md](../PLAN.md). High-level system diagram: [ARCHITECTURE.md](ARCHITECTURE.md).
+Local Docker / ports / pgAdmin: [LOCAL_INFRA.md](LOCAL_INFRA.md).
 
 ---
 
@@ -14,11 +15,14 @@ Roadmap context: [PLAN.md](../PLAN.md). High-level system diagram: [ARCHITECTURE
 | Piece | Status |
 |---|---|
 | `frontend/` | Next.js app on mock data |
-| `backend/` | Not scaffolded yet (only a scratch `hello.go` may exist) |
-| Database / Docker Compose | Not started |
-| Auth, API, migrations | Phase 2 – not started |
+| `backend/core` | Scaffolded: chi, `/health`, pgx + `.env`, goose, sqlc.yaml |
+| Docker Compose | `nexus-db` Timescale on host port **5433** |
+| Migrations | `users` table applied (`20261130060728_create_users.sql`) |
+| Auth / orgs CRUD | Not started (practice orgs CRUD removed on purpose) |
+| Next | sqlc queries for users → then login/session |
 
 We install tools and libraries **one step at a time**, only when the current task needs them.
+Do **not** delete project files without asking the human first — list what to remove; they delete.
 
 ---
 
@@ -204,14 +208,84 @@ Python adapters (later) sit **beside** the Go core, talk gRPC, and are small/sta
 
 Do **not** install everything up front.
 
-| Step | Need | Action |
-|---|---|---|
-| 1. Hello HTTP server | Go only (already installed) | Scaffold `backend/core`, `main.go` listening on a port |
-| 2. Real routes | **chi** | `go get` chi inside the module |
-| 3. Database | Docker Compose + Timescale image | `docker compose up` |
-| 4. Schema | **goose** CLI + migration files | `go install` goose, write SQL, migrate |
-| 5. Queries | **sqlc** CLI + `sqlc.yaml` + SQL | `go install` sqlc, generate Go |
-| 6. Auth / OpenAPI / proto | as Phase 2 items land | per PLAN.md |
+| Step | Need | Action | Done? |
+|---|---|---|---|
+| 1. Hello HTTP server | Go | Scaffold `backend/core`, listen + JSON | ✅ |
+| 2. Real routes | **chi** | `go get` chi, `internal/api` | ✅ |
+| 3. Database | Docker Compose + Timescale | `docker compose up -d` (port 5433) | ✅ |
+| 4. DB ping | **pgx** + godotenv | `/health` → `{"ok":true,"db":"up"}` | ✅ |
+| 5. Schema | **goose** | `users` migration applied | ✅ |
+| 6. Queries | **sqlc** | `CreateUser` / `GetUserByEmail` | ← next |
+| 7. Auth | bcrypt + sessions | login/logout/me + cookie | later |
+| 8. Resources API | schema + sqlc + routes | All Servers pages | later |
+
+---
+
+## Goose workflow (create vs up)
+
+Goose = versioned schema changes (like Prisma migrate / Knex).
+
+### Create a migration file (does **not** touch the DB)
+
+```bash
+cd backend/core
+mkdir -p migrations
+goose -dir migrations create create_users sql
+```
+
+| Part | Purpose |
+|---|---|
+| `mkdir -p migrations` | Folder for migration SQL files |
+| `goose … create create_users sql` | New empty file e.g. `YYYYMMDDHHMMSS_create_users.sql` |
+
+You then edit that file:
+
+- `-- +goose Up` — SQL to apply (`CREATE TABLE …`)
+- `-- +goose Down` — SQL to undo (`DROP TABLE …`)
+
+### Apply migrations (changes the real DB)
+
+```bash
+export DATABASE_URL='postgres://nexus:nexus@localhost:5433/nexus?sslmode=disable'
+goose -dir migrations postgres "$DATABASE_URL" up
+```
+
+| Part | Purpose |
+|---|---|
+| `DATABASE_URL` | How to reach Nexus DB |
+| `goose … up` | Run any migration files not yet recorded |
+
+Goose records progress in table **`goose_db_version`** (in schema `public`).
+
+```
+create  →  write the recipe (file in repo)
+up      →  cook it (alter the database)
+down    →  undo the latest migration
+```
+
+**Source of truth for schema = migration files in git**, not only what you click in pgAdmin.
+
+Inspect after `up`:
+
+- pgAdmin: `nexus` → Schemas → **`public`** → Tables (`users`, `goose_db_version`)
+- or: `psql "$DATABASE_URL" -c '\dt'`
+
+---
+
+## sqlc workflow (queries)
+
+| Piece | Role |
+|---|---|
+| `migrations/*.sql` | Schema (goose) — sqlc reads this as schema |
+| `internal/db/queries/*.sql` | Hand-written queries you own |
+| `sqlc.yaml` | Config (`sqlc generate`) |
+| `internal/db/sqlc/*.go` | **Generated** — do not edit by hand |
+
+```bash
+# after adding/editing internal/db/queries/*.sql
+cd backend/core
+sqlc generate
+```
 
 ---
 
@@ -260,10 +334,10 @@ Run from `backend/core/` unless noted.
 | `go mod tidy` | Sync `go.mod` / `go.sum` with imports |
 | `go get github.com/go-chi/chi/v5` | Add chi when routes start |
 | `sqlc generate` | Regenerate typed query code |
-| `goose -dir migrations postgres "$DATABASE_URL" up` | Apply migrations |
-| `docker compose up -d` | Start DB (from repo root, when Compose exists) |
-
-Exact goose flags and Compose service names will be filled in when those files are added.
+| `goose -dir migrations create name sql` | New empty migration file |
+| `goose -dir migrations postgres "$DATABASE_URL" up` | Apply pending migrations |
+| `goose -dir migrations postgres "$DATABASE_URL" down` | Roll back one migration |
+| `docker compose up -d` | Start DB from repo root (service name: `db`) |
 
 ---
 
@@ -273,6 +347,7 @@ Exact goose flags and Compose service names will be filled in when those files a
 |---|---|
 | [PLAN.md](../PLAN.md) | Phases, decided stack, next actions |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Frontend wiring + target backend diagram |
+| [LOCAL_INFRA.md](LOCAL_INFRA.md) | Ports 5432/5433, Docker, pgAdmin, local pattern |
 | [STATUS.md](STATUS.md) | What exists / what is broken |
 | [CONVENTIONS.md](CONVENTIONS.md) | Frontend coding rules |
 | [CLAUDE.md](../CLAUDE.md) | Quick repo orientation for agents/humans |

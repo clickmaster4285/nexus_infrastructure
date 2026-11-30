@@ -120,6 +120,8 @@ OpenTelemetry traces/APM · dependency graph and root-cause analysis · anomaly 
 
 ## Next action
 
-Start **Phase 2**, step 1: scaffold `backend/core` (Go + chi), Docker Compose with Postgres/TimescaleDB, `.env.example`.
+Phase 2 foundation is partly done: `backend/core` (chi, `/health`, pgx), Docker Timescale on **5433**, goose `users` table applied.
 
-Backend layout, MERN→Go map, and install-as-you-go notes: [docs/BACKEND.md](docs/BACKEND.md).
+**Now:** sqlc queries for users (`CreateUser`, `GetUserByEmail`) → then auth (login/session).
+
+Notes: [docs/BACKEND.md](docs/BACKEND.md) · [docs/LOCAL_INFRA.md](docs/LOCAL_INFRA.md).
