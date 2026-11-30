@@ -15,6 +15,8 @@ func NewRouter(pool *pgxpool.Pool) http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
+	r.Post("/auth/register", handleRegister(pool))
+    r.Post("/auth/login", handleLogin(pool))
 
 	r.Get("/health", func(w http.ResponseWriter, req *http.Request) {
 		handleHealth(w, req, pool)
