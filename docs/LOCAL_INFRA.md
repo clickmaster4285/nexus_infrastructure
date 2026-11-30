@@ -6,7 +6,9 @@ How local Docker, ports, Postgres/Timescale, and pgAdmin work for Nexus.
 For Go folder layout and tools (chi, sqlc, goose): [BACKEND.md](BACKEND.md).
 For roadmap: [PLAN.md](../PLAN.md).
 
-**DB progress:** `users` table exists in `public` (goose migration applied). Table is empty until auth/seed inserts rows. Always refresh pgAdmin after `goose up`.
+**DB progress:** `users` + `sessions` in `public` (goose). Auth + cookies work. After a PC reboot, run `docker compose up -d` — containers stop until Docker starts them again (optional: `restart: unless-stopped` on `db`).
+
+**Auth progress:** register/login/me/logout + `requireAuth` middleware (`GET /api/protected` → 401 without cookie).
 
 ---
 

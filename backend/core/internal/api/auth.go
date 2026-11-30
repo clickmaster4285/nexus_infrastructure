@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-    "time"
 
 	"github.com/clickmaster4285/nexus_infrastructure/backend/core/internal/db/sqlc"
 	"github.com/jackc/pgx/v5"
@@ -99,23 +98,7 @@ func handleLogin(pool *pgxpool.Pool) http.HandlerFunc {
 func handleMe(pool *pgxpool.Pool) http.HandlerFunc {
 	q := sqlc.New(pool)
 	return func(w http.ResponseWriter, r *http.Request) {
-		c, err := r.Cookie(sessionCookieName)
-		if err != nil || c.Value == "" {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		sess, err := q.GetSessionByTokenHash(r.Context(), hashToken(c.Value))
-		if err != nil {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		if sess.ExpiresAt.Valid && sess.ExpiresAt.Time.Before(time.Now()) {
-			_ = q.DeleteSessionByTokenHash(r.Context(), hashToken(c.Value))
-			clearSessionCookie(w)
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		user, err := q.GetUserByID(r.Context(), sess.UserID)
+		user, err := loadUserFromRequest(r, q)
 		if err != nil {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return

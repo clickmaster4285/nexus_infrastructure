@@ -217,8 +217,9 @@ Do **not** install everything up front.
 | 5. Schema | **goose** | `users` migration applied | ✅ |
 | 6. Queries | **sqlc** | `CreateUser` / `GetUserByEmail` | ✅ |
 | 7. Auth HTTP | bcrypt | `POST /auth/register`, `POST /auth/login` | ✅ |
-| 8. Sessions | HTTP-only cookie | logout/me + protect routes | ← next |
-| 9. Resources API | schema + sqlc + routes | All Servers pages | later |
+| 8. Sessions | HTTP-only cookie | login sets cookie; `/auth/me` + `/auth/logout` | ✅ |
+| 9. Auth middleware | `requireAuth` + `/api/protected` test | ✅ |
+| 10. Resources API | schema + sqlc + routes | All Servers pages | ← next |
 
 ---
 
@@ -329,6 +330,31 @@ type publicUser struct {
 ```
 
 Plain password exists only in the HTTP request body for a moment; hash it, then discard. Store only the hash.
+
+---
+
+## Auth + sessions (current)
+
+| Endpoint | Behavior |
+|---|---|
+| `POST /auth/register` | bcrypt hash → `users` row → create session + `nexus_session` cookie → public user JSON |
+| `POST /auth/login` | verify bcrypt → create session + cookie → public user JSON |
+| `GET /auth/me` | read cookie → hash token → `sessions` → `users` → public user (or 401) |
+| `POST /auth/logout` | delete session by token hash → clear cookie → 204 |
+
+Cookie: **HttpOnly**, name `nexus_session`. DB stores **SHA-256 hash** of the token, not the raw value.
+
+Manual test (cookie jar):
+
+```bash
+curl -s -c /tmp/nexus-cookies -X POST http://localhost:5000/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"ada@nexus.local","password":"secret123"}'
+
+curl -s -b /tmp/nexus-cookies http://localhost:5000/auth/me
+curl -s -b /tmp/nexus-cookies -c /tmp/nexus-cookies -X POST http://localhost:5000/auth/logout -w "%{http_code}\n"
+curl -s -b /tmp/nexus-cookies http://localhost:5000/auth/me   # unauthorized
+```
 
 ---
 

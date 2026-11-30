@@ -15,13 +15,26 @@ func NewRouter(pool *pgxpool.Pool) http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
-	r.Post("/auth/register", handleRegister(pool))
-    r.Post("/auth/login", handleLogin(pool))
-    r.Post("/auth/logout", handleLogout(pool))
-    r.Get("/auth/me", handleMe(pool))
 
 	r.Get("/health", func(w http.ResponseWriter, req *http.Request) {
 		handleHealth(w, req, pool)
+	})
+	r.Post("/auth/register", handleRegister(pool))
+	r.Post("/auth/login", handleLogin(pool))
+	r.Post("/auth/logout", handleLogout(pool))
+	r.Get("/auth/me", handleMe(pool)) // cookie check inside handler is fine
+
+	// protected (must be logged in)
+	r.Group(func(pr chi.Router) {
+		pr.Use(requireAuth(pool))
+		pr.Get("/api/protected", func(w http.ResponseWriter, r *http.Request) {
+			user, _ := UserFromContext(r.Context())
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"ok":    "true",
+				"email": user.Email,
+			})
+		})
 	})
 
 	return r

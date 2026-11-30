@@ -122,6 +122,8 @@ OpenTelemetry traces/APM · dependency graph and root-cause analysis · anomaly 
 
 Phase 2 foundation is partly done: `backend/core` (chi, `/health`, pgx), Docker Timescale on **5433**, goose `users` table applied.
 
-**Now:** session cookie — `POST /auth/logout`, `GET /auth/me`, protect routes (register/login already work).
+**Done:** register/login + sessions + `/auth/me` + `/auth/logout` + `requireAuth` middleware.
+
+**Now:** resources/servers schema + API (All Servers / Server Details).
 
 Notes: [docs/BACKEND.md](docs/BACKEND.md) · [docs/LOCAL_INFRA.md](docs/LOCAL_INFRA.md).
