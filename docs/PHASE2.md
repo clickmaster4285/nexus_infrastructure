@@ -99,47 +99,61 @@ When that list is green → **Step 1 complete**. Then resources.
 
 ---
 
-## Step 2 — Resources / servers API (after Step 1)
+## Step 2 — Sites first, then resources linked to sites
 
-### Goal
+**UI entry:** `/infrastructure/server-sites` (today: mock `server-sites-dashboard.tsx`).
 
-> Authenticated `GET /api/resources` and `GET /api/resources/:id` return server inventory from Postgres (behind `requireAuth`).
+### Product model
 
-### Why
+```text
+Site (DC / office / edge location)
+  └── resources (servers, network devices, IoT, …)
+        each row has site_id → sites.id
+```
 
-Phase 2 “done when” in PLAN: All Servers + Server Details load from the API.  
-That needs a `resources` table and protected routes — **after** login works in the browser.
+Configure and manage **sites** first. Then attach servers / devices / IoT to a site.
 
-### Substeps
+### Step 2a — Sites API + manage UI
+
+| # | Work | Status |
+|---|---|---|
+| A | goose `sites` table (name, code, city, country, lat/lng, status, …) | ✅ `20261201090000_create_sites.sql` |
+| B | sqlc list/get/create/update (delete later if needed) | ✅ `internal/db/queries/sites.sql` |
+| C | Protected routes: `GET/POST /api/sites`, `GET/PATCH /api/sites/:id` | ✅ `internal/api/sites.go` |
+| D | Seed a few sites (match current mock DC-1… names if useful) | ✅ `20261201090100_seed_sites.sql` (DC-1…DC-5) |
+| E | Wire `/infrastructure/server-sites` off mocks → Axios + React Query | ⬜ next |
+
+**Decisions (2a backend):**
+- `code` is unique and stored upper-case (`dc-1` → `DC-1`); `countryCode` is ISO alpha-2, upper-case.
+- `status` ∈ `healthy | degraded | offline | maintenance` (DB `CHECK` + handler validation). Manual for now; computed from resources/metrics later.
+- `lat`/`lng` are required (every site goes on the map) and range-checked in DB and handler.
+- JSON is **camelCase** (`countryCode`, `createdAt`) so it maps straight onto TS types; DB columns stay snake_case.
+- `PATCH` is partial: omitted fields keep their value (Go pointer fields → SQL `NULL` → `COALESCE`).
+- Errors: 400 validation / bad id · 401 no session · 404 unknown id · 409 duplicate `code`.
+- Seed lives in a goose migration (dev convenience, reversible with `goose down`). Move to a separate seed command before any real deployment.
+- No `DELETE` yet (resources will reference sites; decide cascade vs. block in 2b).
+
+### Step 2b — Resources (servers / devices / IoT) linked to sites
 
 | # | Work |
 |---|---|
-| A | goose `create_resources` — inventory columns (name, host, ip, os, env, …) |
-| B | sqlc `ListResources` / `GetResourceByID` (+ optional create for seed) |
-| C | Handlers under `requireAuth` group |
-| D | Seed rows (mock-like servers) |
-| E | curl with cookie jar proves list/detail + 401 without cookie |
+| A | goose `resources` with `site_id` FK + `kind` (`server` \| `network` \| `iot` \| …) |
+| B | sqlc list/get (filter by `site_id`, `kind`) |
+| C | `GET /api/resources?site_id=&kind=` + `GET /api/resources/:id` |
+| D | Seed servers under sites |
+| E | All Servers / device pages read API; site detail shows its resources |
 
 ### Out of scope for Step 2
 
-- Live CPU/memory time series (Phase 3 / Timescale)  
-- Full parity with every mock `Server` field on day one  
+- Live metrics / Timescale hypertables (Phase 3)  
+- Full mock field parity on day one  
 - Organizations / RBAC  
-
-UI still on mocks until Step 3.
 
 ---
 
-## Step 3 — Wire All Servers UI (after Step 2)
+## Step 3 — Broader UI swap
 
-| Work | Purpose |
-|---|---|
-| Typed client / types | Replace or mirror mock `Server` shape from API |
-| Swap All Servers hook | `fetch("/api/resources")` + credentials |
-| Swap Server Details | `fetch("/api/resources/:id")` |
-| Keep other pages on mocks | Don’t boil the ocean |
-
-Then Phase 2 “done when” is truly met.
+After 2a/2b: All Servers, Server Details, and site detail panels use the API; other domains can stay on mocks.
 
 ---
 
@@ -151,9 +165,10 @@ Then Phase 2 “done when” is truly met.
 ✅ goose users + sessions
 ✅ sqlc users/sessions
 ✅ Auth HTTP + cookies + requireAuth
-⬜ Step 1: Connect login UI + proxy/CORS + logout in UI
-⬜ Step 2: resources schema + API + seed
-⬜ Step 3: All Servers / Details from API
+✅ Step 1: login UI + logout + proxy.ts (approach 1 CORS)
+🟡 Step 2a: sites schema + API ✅ · server-sites UI ⬜
+⬜ Step 2b: resources (servers/devices/IoT) with site_id
+⬜ Step 3: broader inventory UI from API
 ⬜ (Later) roles, orgs, audit_events, OpenAPI, proto, NATS, full seed
 ```
 

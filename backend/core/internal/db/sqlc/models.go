@@ -16,6 +16,20 @@ type Session struct {
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
 }
 
+type Site struct {
+	ID          pgtype.UUID        `json:"id"`
+	Name        string             `json:"name"`
+	Code        string             `json:"code"`
+	City        string             `json:"city"`
+	Country     string             `json:"country"`
+	CountryCode string             `json:"country_code"`
+	Lat         float64            `json:"lat"`
+	Lng         float64            `json:"lng"`
+	Status      string             `json:"status"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
+}
+
 type User struct {
 	ID           pgtype.UUID        `json:"id"`
 	Email        string             `json:"email"`

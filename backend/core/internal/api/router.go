@@ -36,6 +36,13 @@ func NewRouter(pool *pgxpool.Pool) http.Handler {
 				"email": user.Email,
 			})
 		})
+
+		pr.Route("/api/sites", func(sr chi.Router) {
+			sr.Get("/", handleListSites(pool))
+			sr.Post("/", handleCreateSite(pool))
+			sr.Get("/{id}", handleGetSite(pool))
+			sr.Patch("/{id}", handleUpdateSite(pool))
+		})
 	})
 
 	return r

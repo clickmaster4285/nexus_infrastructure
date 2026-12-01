@@ -123,6 +123,6 @@ OpenTelemetry traces/APM · dependency graph and root-cause analysis · anomaly 
 
 ## Next action
 
-**Step 1:** login UI + logout + `proxy.ts` gating (frontend). Confirm checklist in [docs/PHASE2.md](docs/PHASE2.md), then Step 2 (resources API) → Step 3 (All Servers UI).
+**Next:** Step 2a-E — wire `/infrastructure/server-sites` to `GET /api/sites` (Axios + React Query). Sites schema, seed and API are done. Then Step 2b: resources (servers / devices / IoT) linked via `site_id`.
 
-Notes: [docs/PHASE2.md](docs/PHASE2.md) · [docs/BACKEND.md](docs/BACKEND.md) · [docs/LOCAL_INFRA.md](docs/LOCAL_INFRA.md).
+Details: [docs/PHASE2.md](docs/PHASE2.md) · [docs/BACKEND.md](docs/BACKEND.md) · [docs/LOCAL_INFRA.md](docs/LOCAL_INFRA.md).
