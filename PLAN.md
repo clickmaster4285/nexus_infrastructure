@@ -123,6 +123,6 @@ OpenTelemetry traces/APM · dependency graph and root-cause analysis · anomaly 
 
 ## Next action
 
-**Next:** Step 2a-E — wire `/infrastructure/server-sites` to `GET /api/sites` (Axios + React Query). Sites schema, seed and API are done. Then Step 2b: resources (servers / devices / IoT) linked via `site_id`.
+**Next:** Step 2a-F/G — Add/Edit Site form on `/infrastructure/server-sites`, then soft delete (`deleted_at`). Sites schema, seed, API and the read-only page are done. Then Step 2b: resources (servers / devices / IoT) linked via `site_id`.
 
 Details: [docs/PHASE2.md](docs/PHASE2.md) · [docs/BACKEND.md](docs/BACKEND.md) · [docs/LOCAL_INFRA.md](docs/LOCAL_INFRA.md).

@@ -121,7 +121,9 @@ Configure and manage **sites** first. Then attach servers / devices / IoT to a s
 | B | sqlc list/get/create/update (delete later if needed) | ✅ `internal/db/queries/sites.sql` |
 | C | Protected routes: `GET/POST /api/sites`, `GET/PATCH /api/sites/:id` | ✅ `internal/api/sites.go` |
 | D | Seed a few sites (match current mock DC-1… names if useful) | ✅ `20261201090100_seed_sites.sql` (DC-1…DC-5) |
-| E | Wire `/infrastructure/server-sites` off mocks → Axios + React Query | ⬜ next |
+| E | Wire `/infrastructure/server-sites` off mocks → Axios + React Query | ✅ `lib/sites-api.ts` · `hooks/useSites.ts` · `utils/siteStats.ts` |
+| F | Add / edit site form (`useCreateSite` / `useUpdateSite` already exist) | ⬜ next |
+| G | Soft delete: `deleted_at` column + `DELETE /api/sites/:id` | ⬜ |
 
 **Decisions (2a backend):**
 - `code` is unique and stored upper-case (`dc-1` → `DC-1`); `countryCode` is ISO alpha-2, upper-case.
@@ -130,8 +132,14 @@ Configure and manage **sites** first. Then attach servers / devices / IoT to a s
 - JSON is **camelCase** (`countryCode`, `createdAt`) so it maps straight onto TS types; DB columns stay snake_case.
 - `PATCH` is partial: omitted fields keep their value (Go pointer fields → SQL `NULL` → `COALESCE`).
 - Errors: 400 validation / bad id · 401 no session · 404 unknown id · 409 duplicate `code`.
-- Seed lives in a goose migration (dev convenience, reversible with `goose down`). Move to a separate seed command before any real deployment.
-- No `DELETE` yet (resources will reference sites; decide cascade vs. block in 2b).
+- Seed lives in a goose migration (dev convenience, reversible with `goose down`). **Agreed:** move it to a separate seed command before any real deployment.
+- **Delete = soft delete (decided 2026-12-01).** Add `deleted_at TIMESTAMPTZ NULL`; list/get filter `deleted_at IS NULL`; `DELETE` sets it. Swap `UNIQUE(code)` for a partial unique index `WHERE deleted_at IS NULL` so a code can be reused after delete.
+- The human runs goose migrations themselves; Claude writes the files and hands over the command.
+
+**Decisions (2a frontend):**
+- Server Sites page reads only `GET /api/sites`. All site mock data was removed from the page (no fake uptime, performance chart, capacity, MTTR or events). Those panels return when metrics/events have a real source (Phase 3).
+- API client `lib/sites-api.ts` (Axios) → `hooks/useSites.ts` (React Query, keys `["sites", …]`) → pure helpers `utils/siteStats.ts`.
+- Map adapter `siteToMapSite` maps `healthy→online`, `degraded|maintenance→warning`, `offline→critical`. Map popup health shows 0% until metrics exist.
 
 ### Step 2b — Resources (servers / devices / IoT) linked to sites
 
@@ -166,7 +174,7 @@ After 2a/2b: All Servers, Server Details, and site detail panels use the API; ot
 ✅ sqlc users/sessions
 ✅ Auth HTTP + cookies + requireAuth
 ✅ Step 1: login UI + logout + proxy.ts (approach 1 CORS)
-🟡 Step 2a: sites schema + API ✅ · server-sites UI ⬜
+🟡 Step 2a: sites schema + API ✅ · server-sites UI (read) ✅ · add/edit form ⬜ · soft delete ⬜
 ⬜ Step 2b: resources (servers/devices/IoT) with site_id
 ⬜ Step 3: broader inventory UI from API
 ⬜ (Later) roles, orgs, audit_events, OpenAPI, proto, NATS, full seed
