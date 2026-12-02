@@ -122,8 +122,8 @@ Configure and manage **sites** first. Then attach servers / devices / IoT to a s
 | C | Protected routes: `GET/POST /api/sites`, `GET/PATCH /api/sites/:id` | ✅ `internal/api/sites.go` |
 | D | Seed a few sites (match current mock DC-1… names if useful) | ✅ `20261201090100_seed_sites.sql` (DC-1…DC-5) |
 | E | Wire `/infrastructure/server-sites` off mocks → Axios + React Query | ✅ `lib/sites-api.ts` · `hooks/useSites.ts` · `utils/siteStats.ts` |
-| F | Add / edit site form (`useCreateSite` / `useUpdateSite` already exist) | ⬜ next |
-| G | Soft delete: `deleted_at` column + `DELETE /api/sites/:id` | ⬜ |
+| F | Add / edit site form | ✅ `components/infrastructure/site-form-dialog.tsx` |
+| G | Soft delete: `deleted_at` column + `DELETE /api/sites/:id` | ⬜ next |
 
 **Decisions (2a backend):**
 - `code` is unique and stored upper-case (`dc-1` → `DC-1`); `countryCode` is ISO alpha-2, upper-case.
@@ -139,6 +139,8 @@ Configure and manage **sites** first. Then attach servers / devices / IoT to a s
 **Decisions (2a frontend):**
 - Server Sites page reads only `GET /api/sites`. All site mock data was removed from the page (no fake uptime, performance chart, capacity, MTTR or events). Those panels return when metrics/events have a real source (Phase 3).
 - API client `lib/sites-api.ts` (Axios) → `hooks/useSites.ts` (React Query, keys `["sites", …]`) → pure helpers `utils/siteStats.ts`.
+- Add/Edit share one dialog. Client validation mirrors the Go handler; a 409 shows on the Code field. Edit PATCHes only changed fields.
+- The Leaflet map wrapper uses `isolate` so Leaflet's z-index 400+ panes can't paint over dialogs.
 - Map adapter `siteToMapSite` maps `healthy→online`, `degraded|maintenance→warning`, `offline→critical`. Map popup health shows 0% until metrics exist.
 
 ### Step 2b — Resources (servers / devices / IoT) linked to sites
@@ -174,7 +176,7 @@ After 2a/2b: All Servers, Server Details, and site detail panels use the API; ot
 ✅ sqlc users/sessions
 ✅ Auth HTTP + cookies + requireAuth
 ✅ Step 1: login UI + logout + proxy.ts (approach 1 CORS)
-🟡 Step 2a: sites schema + API ✅ · server-sites UI (read) ✅ · add/edit form ⬜ · soft delete ⬜
+🟡 Step 2a: sites schema + API ✅ · server-sites UI (read) ✅ · add/edit form ✅ · soft delete ⬜
 ⬜ Step 2b: resources (servers/devices/IoT) with site_id
 ⬜ Step 3: broader inventory UI from API
 ⬜ (Later) roles, orgs, audit_events, OpenAPI, proto, NATS, full seed

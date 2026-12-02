@@ -1,12 +1,13 @@
 "use client";
 
-import { useMemo, useState, type ComponentType, type ReactNode, type SVGProps } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import dynamic from "next/dynamic";
-import { Globe2, MoreVertical, Plus, RefreshCw } from "lucide-react";
-import * as Flags from "country-flag-icons/react/3x2";
+import { Globe2, Pencil, Plus, RefreshCw } from "lucide-react";
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
 
+import { SiteFormDialog } from "@/components/infrastructure/site-form-dialog";
 import { PageHeader } from "@/components/layout/page-header";
+import { CountryFlag } from "@/components/shared/country-flag";
 import { MetricCard } from "@/components/shared/metric-card";
 import { Panel } from "@/components/shared/panel";
 import { Button } from "@/components/ui/button";
@@ -27,11 +28,6 @@ const NocOsmMap = dynamic(
   () => import("@/components/live-operations/noc-osm-map").then((module) => module.NocOsmMap),
   { ssr: false, loading: () => <div className="grid h-full min-h-[13.75rem] place-items-center rounded-md bg-card text-[0.75rem] text-muted-foreground">Loading map…</div> },
 );
-
-const FlagComponents = Flags as unknown as Record<
-  string,
-  ComponentType<SVGProps<SVGSVGElement> & { title?: string }> | undefined
->;
 
 const dateFormat = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", year: "numeric" });
 
@@ -69,30 +65,6 @@ function StatusBadge({ status }: { status: SiteStatus }) {
   return <span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-1 text-[0.6875rem] font-semibold ${style[status]}`}><i className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: SITE_STATUS_COLOR[status] }} />{SITE_STATUS_LABEL[status]}</span>;
 }
 
-function CountryFlag({ code, name }: { code: string; name: string }) {
-  const Flag = code ? FlagComponents[code] : undefined;
-
-  if (!Flag) {
-    return (
-      <span
-        role="img"
-        aria-label={`${name} flag unavailable`}
-        className="grid h-[1.125rem] w-6 shrink-0 place-items-center rounded-[0.1875rem] bg-muted text-[0.5625rem] font-semibold text-muted-foreground shadow-[0_0_0_1px_rgba(0,0,0,0.08)]"
-      >
-        {code || "—"}
-      </span>
-    );
-  }
-
-  return (
-    <Flag
-      title={`${name} flag`}
-      aria-label={`${name} flag`}
-      className="h-[1.125rem] w-6 shrink-0 rounded-[0.1875rem] shadow-[0_0_0_1px_rgba(0,0,0,0.08)]"
-    />
-  );
-}
-
 function PanelMessage({ children }: { children: ReactNode }) {
   return <div className="grid min-h-[9rem] flex-1 place-items-center px-4 text-center text-[0.75rem] text-muted-foreground">{children}</div>;
 }
@@ -104,6 +76,10 @@ function siteLocation(site: Site): string {
 export function ServerSitesDashboard() {
   const { data: sites = [], isPending, isError, error, refetch, isFetching } = useSites();
   const [notice, setNotice] = useState("");
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingSite, setEditingSite] = useState<Site | null>(null);
+  const openCreate = () => { setEditingSite(null); setFormOpen(true); };
+  const openEdit = (site: Site) => { setEditingSite(site); setFormOpen(true); };
   const showNotice = (message: string) => { setNotice(message); window.setTimeout(() => setNotice(""), 2600); };
 
   const counts = useMemo(() => countSitesByStatus(sites), [sites]);
@@ -127,7 +103,7 @@ export function ServerSitesDashboard() {
     : isError
       ? <span>Could not load sites: {getApiErrorMessage(error)}. <button type="button" onClick={() => void refetch()} className="font-semibold text-primary hover:underline">Retry</button></span>
       : total === 0
-        ? "No sites yet. Add your first server site."
+        ? <span>No sites yet. <button type="button" onClick={openCreate} className="font-semibold text-primary hover:underline">Add your first server site</button>.</span>
         : null;
 
   return (
@@ -137,7 +113,7 @@ export function ServerSitesDashboard() {
         title="Server Sites"
         subtitle="Data centers, offices and edge locations. Servers and devices are attached to a site."
         actions={<>
-          <Button onClick={() => showNotice("The Add Server Site form is the next step.")}><Plus size={16} />Add Server Site</Button>
+          <Button onClick={openCreate}><Plus size={16} />Add Server Site</Button>
           <Button variant="outline" onClick={() => document.getElementById("global-server-sites")?.scrollIntoView({ behavior: "smooth", block: "center" })}><Globe2 size={16} />View Map</Button>
           <Button variant="outline" onClick={() => void refetch()} disabled={isFetching} aria-label="Refresh sites"><RefreshCw size={16} className={isFetching ? "animate-spin" : undefined} /></Button>
         </>}
@@ -149,7 +125,7 @@ export function ServerSitesDashboard() {
 
       <section aria-label="Global server site status" className="grid items-stretch gap-3 xl:grid-cols-[2.1fr_0.95fr_1.05fr]">
         <Panel title="Global Infrastructure Map" className="min-h-[18.125rem] min-w-0" action={<div className="hidden items-center gap-2 xl:flex">{SITE_STATUSES.map((status) => <span key={status} className="flex items-center gap-1 whitespace-nowrap text-[0.6875rem] text-muted-foreground"><i className="h-2 w-2 rounded-full" style={{ backgroundColor: SITE_STATUS_COLOR[status] }} />{SITE_STATUS_LABEL[status]}</span>)}</div>}>
-          <div id="global-server-sites" className="relative mt-2 flex min-h-[15.5rem] flex-1 overflow-hidden rounded-lg">
+          <div id="global-server-sites" className="relative isolate mt-2 flex min-h-[15.5rem] flex-1 overflow-hidden rounded-lg">
             {stateMessage ? <PanelMessage>{stateMessage}</PanelMessage> : <NocOsmMap sites={mapSites} />}
           </div>
         </Panel>
@@ -190,13 +166,20 @@ export function ServerSitesDashboard() {
                   <td className="px-2"><StatusBadge status={site.status} /></td>
                   <td className="whitespace-nowrap px-2 tabular-nums text-muted-foreground">{site.lat.toFixed(4)}, {site.lng.toFixed(4)}</td>
                   <td className="whitespace-nowrap px-2 text-muted-foreground">{dateFormat.format(new Date(site.updatedAt))}</td>
-                  <td className="w-16 px-2 text-center align-middle"><button type="button" aria-label={`More actions for ${site.code}`} onClick={() => showNotice(`Editing ${site.code} comes with the site form.`)} className="mx-auto inline-flex h-8 w-8 items-center justify-center rounded-lg border-0 bg-transparent text-muted-foreground shadow-none transition-colors hover:bg-transparent hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"><MoreVertical size={18} /></button></td>
+                  <td className="w-16 px-2 text-center align-middle"><button type="button" aria-label={`Edit ${site.code}`} title={`Edit ${site.code}`} onClick={() => openEdit(site)} className="mx-auto inline-flex h-8 w-8 items-center justify-center rounded-lg border-0 bg-transparent text-muted-foreground shadow-none transition-colors hover:bg-accent hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"><Pencil size={16} /></button></td>
                 </tr>
               ))}</tbody>
             </table>
           </div>
         )}
       </Panel>
+
+      <SiteFormDialog
+        open={formOpen}
+        onOpenChange={setFormOpen}
+        site={editingSite}
+        onSaved={(site, mode) => showNotice(`Site ${site.code} ${mode}.`)}
+      />
 
       {notice && <div role="status" className="fixed bottom-4 right-4 z-[1100] rounded-lg border border-border bg-card px-3 py-2 text-[0.75rem] text-foreground shadow-lg">{notice}</div>}
     </div>
