@@ -123,7 +123,7 @@ Configure and manage **sites** first. Then attach servers / devices / IoT to a s
 | D | Seed a few sites (match current mock DC-1… names if useful) | ✅ `20261201090100_seed_sites.sql` (DC-1…DC-5) |
 | E | Wire `/infrastructure/server-sites` off mocks → Axios + React Query | ✅ `lib/sites-api.ts` · `hooks/useSites.ts` · `utils/siteStats.ts` |
 | F | Add / edit site form | ✅ `components/infrastructure/site-form-dialog.tsx` |
-| G | Soft delete: `deleted_at` column + `DELETE /api/sites/:id` | 🟡 code done, untested · `20261202090000_sites_soft_delete.sql` |
+| G | Soft delete: `deleted_at` column + `DELETE /api/sites/:id` | ✅ `20261202090000_sites_soft_delete.sql` · Delete in Edit dialog |
 
 **Decisions (2a backend):**
 - `code` is unique and stored upper-case (`dc-1` → `DC-1`); `countryCode` is ISO alpha-2, upper-case.
@@ -177,7 +177,7 @@ After 2a/2b: All Servers, Server Details, and site detail panels use the API; ot
 ✅ sqlc users/sessions
 ✅ Auth HTTP + cookies + requireAuth
 ✅ Step 1: login UI + logout + proxy.ts (approach 1 CORS)
-🟡 Step 2a: sites schema + API ✅ · server-sites UI (read) ✅ · add/edit form ✅ · soft delete ⬜
+✅ Step 2a: sites schema + API ✅ · server-sites UI (read) ✅ · add/edit form ✅ · soft delete ✅
 ⬜ Step 2b: resources (servers/devices/IoT) with site_id
 ⬜ Step 3: broader inventory UI from API
 ⬜ (Later) roles, orgs, audit_events, OpenAPI, proto, NATS, full seed

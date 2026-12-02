@@ -123,6 +123,6 @@ OpenTelemetry traces/APM · dependency graph and root-cause analysis · anomaly 
 
 ## Next action
 
-**Next:** Step 2a-G — soft delete for sites (`deleted_at` + `DELETE /api/sites/:id`). Sites schema, seed, API, page and add/edit form are done. Then Step 2b: resources (servers / devices / IoT) linked via `site_id`.
+**Next:** Step 2b — resources (servers / devices / IoT) linked via `site_id` (table in [docs/PHASE2.md](docs/PHASE2.md)). Step 2a (sites: schema, seed, API, page, add/edit, soft delete) is done.
 
 Details: [docs/PHASE2.md](docs/PHASE2.md) · [docs/BACKEND.md](docs/BACKEND.md) · [docs/LOCAL_INFRA.md](docs/LOCAL_INFRA.md).
