@@ -10,6 +10,31 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type Agent struct {
+	ID          pgtype.UUID        `json:"id"`
+	ResourceID  pgtype.UUID        `json:"resource_id"`
+	KeyHash     string             `json:"key_hash"`
+	MachineID   string             `json:"machine_id"`
+	Version     string             `json:"version"`
+	EnrolledVia pgtype.UUID        `json:"enrolled_via"`
+	LastSeenAt  pgtype.Timestamptz `json:"last_seen_at"`
+	RevokedAt   pgtype.Timestamptz `json:"revoked_at"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
+type EnrollmentToken struct {
+	ID         pgtype.UUID        `json:"id"`
+	SiteID     pgtype.UUID        `json:"site_id"`
+	Label      string             `json:"label"`
+	TokenHash  string             `json:"token_hash"`
+	ResourceID pgtype.UUID        `json:"resource_id"`
+	ExpiresAt  pgtype.Timestamptz `json:"expires_at"`
+	RevokedAt  pgtype.Timestamptz `json:"revoked_at"`
+	Uses       int32              `json:"uses"`
+	CreatedBy  pgtype.UUID        `json:"created_by"`
+	CreatedAt  pgtype.Timestamptz `json:"created_at"`
+}
+
 type MetricPoint struct {
 	Time       pgtype.Timestamptz `json:"time"`
 	ResourceID pgtype.UUID        `json:"resource_id"`
