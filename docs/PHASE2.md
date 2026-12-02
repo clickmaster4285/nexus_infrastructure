@@ -123,7 +123,7 @@ Configure and manage **sites** first. Then attach servers / devices / IoT to a s
 | D | Seed a few sites (match current mock DC-1… names if useful) | ✅ `20261201090100_seed_sites.sql` (DC-1…DC-5) |
 | E | Wire `/infrastructure/server-sites` off mocks → Axios + React Query | ✅ `lib/sites-api.ts` · `hooks/useSites.ts` · `utils/siteStats.ts` |
 | F | Add / edit site form | ✅ `components/infrastructure/site-form-dialog.tsx` |
-| G | Soft delete: `deleted_at` column + `DELETE /api/sites/:id` | ⬜ next |
+| G | Soft delete: `deleted_at` column + `DELETE /api/sites/:id` | 🟡 code done, untested · `20261202090000_sites_soft_delete.sql` |
 
 **Decisions (2a backend):**
 - `code` is unique and stored upper-case (`dc-1` → `DC-1`); `countryCode` is ISO alpha-2, upper-case.
@@ -140,6 +140,7 @@ Configure and manage **sites** first. Then attach servers / devices / IoT to a s
 - Server Sites page reads only `GET /api/sites`. All site mock data was removed from the page (no fake uptime, performance chart, capacity, MTTR or events). Those panels return when metrics/events have a real source (Phase 3).
 - API client `lib/sites-api.ts` (Axios) → `hooks/useSites.ts` (React Query, keys `["sites", …]`) → pure helpers `utils/siteStats.ts`.
 - Add/Edit share one dialog. Client validation mirrors the Go handler; a 409 shows on the Code field. Edit PATCHes only changed fields.
+- Delete lives in the Edit dialog footer with an inline confirm (no separate confirm-dialog primitive). `DELETE` returns 204; 404 if missing or already deleted.
 - The Leaflet map wrapper uses `isolate` so Leaflet's z-index 400+ panes can't paint over dialogs.
 - Map adapter `siteToMapSite` maps `healthy→online`, `degraded|maintenance→warning`, `offline→critical`. Map popup health shows 0% until metrics exist.
 

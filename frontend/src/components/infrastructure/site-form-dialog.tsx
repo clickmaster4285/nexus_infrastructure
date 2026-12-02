@@ -2,6 +2,7 @@
 
 import { useState, type FormEvent, type ReactNode } from "react";
 import axios from "axios";
+import { Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -14,7 +15,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { useCreateSite, useUpdateSite } from "@/hooks/useSites";
+import { useCreateSite, useDeleteSite, useUpdateSite } from "@/hooks/useSites";
 import { getApiErrorMessage } from "@/lib/api";
 import { SITE_STATUSES, type CreateSiteInput, type Site, type SiteStatus } from "@/lib/sites-api";
 import { SITE_STATUS_LABEL } from "@/utils/siteStats";
@@ -103,7 +104,7 @@ interface SiteFormDialogProps {
   onOpenChange: (open: boolean) => void;
   /** Edit this site; omit (or null) to create a new one. */
   site?: Site | null;
-  onSaved?: (site: Site, mode: "created" | "updated") => void;
+  onSaved?: (site: Site, mode: "created" | "updated" | "deleted") => void;
 }
 
 export function SiteFormDialog({ open, onOpenChange, site, onSaved }: SiteFormDialogProps) {
@@ -124,7 +125,10 @@ function SiteForm({ site, onClose, onSaved }: { site: Site | null; onClose: () =
   const [formError, setFormError] = useState("");
   const createSite = useCreateSite();
   const updateSite = useUpdateSite();
+  const deleteSite = useDeleteSite();
   const saving = createSite.isPending || updateSite.isPending;
+  const busy = saving || deleteSite.isPending;
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
 
   const set = <K extends keyof FormValues>(key: K) => (value: FormValues[K]) => {
     setValues((current) => ({ ...current, [key]: value }));
@@ -135,6 +139,19 @@ function SiteForm({ site, onClose, onSaved }: { site: Site | null; onClose: () =
     const message = getApiErrorMessage(err, "Could not save the site");
     if (axios.isAxiosError(err) && err.response?.status === 409) setErrors((current) => ({ ...current, code: message }));
     else setFormError(message);
+  }
+
+  async function handleDelete() {
+    if (!site) return;
+    setFormError("");
+    try {
+      await deleteSite.mutateAsync(site.id);
+      onSaved?.(site, "deleted");
+      onClose();
+    } catch (err) {
+      setConfirmingDelete(false);
+      setFormError(getApiErrorMessage(err, "Could not delete the site"));
+    }
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -203,10 +220,19 @@ function SiteForm({ site, onClose, onSaved }: { site: Site | null; onClose: () =
 
         {formError && <p role="alert" className="col-span-2 rounded-md bg-destructive/10 px-3 py-2 text-[0.6875rem] text-destructive">{formError}</p>}
 
-        <DialogFooter className="col-span-2 mt-1">
-          <Button type="button" variant="outline" onClick={onClose} disabled={saving}>Cancel</Button>
-          <Button type="submit" disabled={saving}>{saving ? "Saving…" : editing ? "Save Changes" : "Add Site"}</Button>
-        </DialogFooter>
+        {confirmingDelete && site ? (
+          <DialogFooter className="col-span-2 mt-1 rounded-md bg-destructive/10 px-3 py-2">
+            <p className="mr-auto text-[0.6875rem] text-destructive">Delete {site.code}? It disappears from the list and map, and its code can be reused.</p>
+            <Button type="button" variant="outline" onClick={() => setConfirmingDelete(false)} disabled={busy}>Keep</Button>
+            <Button type="button" variant="destructive" onClick={handleDelete} disabled={busy}>{deleteSite.isPending ? "Deleting…" : "Delete Site"}</Button>
+          </DialogFooter>
+        ) : (
+          <DialogFooter className="col-span-2 mt-1">
+            {editing && <Button type="button" variant="ghost" onClick={() => setConfirmingDelete(true)} disabled={busy} className="mr-auto text-destructive hover:bg-destructive/10 hover:text-destructive"><Trash2 size={16} />Delete</Button>}
+            <Button type="button" variant="outline" onClick={onClose} disabled={busy}>Cancel</Button>
+            <Button type="submit" disabled={busy}>{saving ? "Saving…" : editing ? "Save Changes" : "Add Site"}</Button>
+          </DialogFooter>
+        )}
       </form>
     </>
   );

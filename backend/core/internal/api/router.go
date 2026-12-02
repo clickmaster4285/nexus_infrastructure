@@ -42,6 +42,7 @@ func NewRouter(pool *pgxpool.Pool) http.Handler {
 			sr.Post("/", handleCreateSite(pool))
 			sr.Get("/{id}", handleGetSite(pool))
 			sr.Patch("/{id}", handleUpdateSite(pool))
+			sr.Delete("/{id}", handleDeleteSite(pool))
 		})
 	})
 

@@ -263,3 +263,25 @@ func handleUpdateSite(pool *pgxpool.Pool) http.HandlerFunc {
 		writeJSON(w, http.StatusOK, siteToPublic(site))
 	}
 }
+
+// handleDeleteSite soft-deletes: the row stays, deleted_at is set, and the
+// site disappears from list/get/update. Its code becomes free to reuse.
+func handleDeleteSite(pool *pgxpool.Pool) http.HandlerFunc {
+	q := sqlc.New(pool)
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, ok := siteIDFromURL(w, r)
+		if !ok {
+			return
+		}
+		n, err := q.SoftDeleteSite(r.Context(), id)
+		if err != nil {
+			http.Error(w, "could not delete site", http.StatusInternalServerError)
+			return
+		}
+		if n == 0 {
+			http.Error(w, "site not found", http.StatusNotFound)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
+}

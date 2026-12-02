@@ -1,10 +1,11 @@
 -- name: ListSites :many
 SELECT * FROM sites
+WHERE deleted_at IS NULL
 ORDER BY code;
 
 -- name: GetSite :one
 SELECT * FROM sites
-WHERE id = $1;
+WHERE id = $1 AND deleted_at IS NULL;
 
 -- name: CreateSite :one
 INSERT INTO sites (name, code, city, country, country_code, lat, lng, status)
@@ -23,5 +24,10 @@ UPDATE sites SET
     lng          = COALESCE(sqlc.narg('lng'), lng),
     status       = COALESCE(sqlc.narg('status'), status),
     updated_at   = now()
-WHERE id = sqlc.arg('id')
+WHERE id = sqlc.arg('id') AND deleted_at IS NULL
 RETURNING *;
+
+-- name: SoftDeleteSite :execrows
+-- 0 rows affected → not found or already deleted (handler returns 404).
+UPDATE sites SET deleted_at = now(), updated_at = now()
+WHERE id = $1 AND deleted_at IS NULL;

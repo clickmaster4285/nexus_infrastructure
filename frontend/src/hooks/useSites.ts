@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   createSite,
+  deleteSite,
   getSite,
   listSites,
   updateSite,
@@ -49,6 +50,17 @@ export function useUpdateSite() {
     mutationFn: ({ id, input }: { id: string; input: UpdateSiteInput }) => updateSite(id, input),
     onSuccess: (site: Site) => {
       queryClient.setQueryData(siteKeys.detail(site.id), site);
+      void queryClient.invalidateQueries({ queryKey: siteKeys.list() });
+    },
+  });
+}
+
+export function useDeleteSite() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => deleteSite(id),
+    onSuccess: (_data, id) => {
+      queryClient.removeQueries({ queryKey: siteKeys.detail(id) });
       void queryClient.invalidateQueries({ queryKey: siteKeys.list() });
     },
   });

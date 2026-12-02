@@ -53,3 +53,8 @@ export async function updateSite(id: string, input: UpdateSiteInput): Promise<Si
   const { data } = await api.patch<Site>(`/api/sites/${encodeURIComponent(id)}`, input);
   return data;
 }
+
+/** Soft delete: the site disappears from list/get, and its code can be reused. */
+export async function deleteSite(id: string): Promise<void> {
+  await api.delete(`/api/sites/${encodeURIComponent(id)}`);
+}

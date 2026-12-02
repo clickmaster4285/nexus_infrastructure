@@ -14,7 +14,7 @@ import (
 const createSite = `-- name: CreateSite :one
 INSERT INTO sites (name, code, city, country, country_code, lat, lng, status)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-RETURNING id, name, code, city, country, country_code, lat, lng, status, created_at, updated_at
+RETURNING id, name, code, city, country, country_code, lat, lng, status, created_at, updated_at, deleted_at
 `
 
 type CreateSiteParams struct {
@@ -52,13 +52,14 @@ func (q *Queries) CreateSite(ctx context.Context, arg CreateSiteParams) (Site, e
 		&i.Status,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DeletedAt,
 	)
 	return i, err
 }
 
 const getSite = `-- name: GetSite :one
-SELECT id, name, code, city, country, country_code, lat, lng, status, created_at, updated_at FROM sites
-WHERE id = $1
+SELECT id, name, code, city, country, country_code, lat, lng, status, created_at, updated_at, deleted_at FROM sites
+WHERE id = $1 AND deleted_at IS NULL
 `
 
 func (q *Queries) GetSite(ctx context.Context, id pgtype.UUID) (Site, error) {
@@ -76,12 +77,14 @@ func (q *Queries) GetSite(ctx context.Context, id pgtype.UUID) (Site, error) {
 		&i.Status,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DeletedAt,
 	)
 	return i, err
 }
 
 const listSites = `-- name: ListSites :many
-SELECT id, name, code, city, country, country_code, lat, lng, status, created_at, updated_at FROM sites
+SELECT id, name, code, city, country, country_code, lat, lng, status, created_at, updated_at, deleted_at FROM sites
+WHERE deleted_at IS NULL
 ORDER BY code
 `
 
@@ -106,6 +109,7 @@ func (q *Queries) ListSites(ctx context.Context) ([]Site, error) {
 			&i.Status,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.DeletedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -115,6 +119,20 @@ func (q *Queries) ListSites(ctx context.Context) ([]Site, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const softDeleteSite = `-- name: SoftDeleteSite :execrows
+UPDATE sites SET deleted_at = now(), updated_at = now()
+WHERE id = $1 AND deleted_at IS NULL
+`
+
+// 0 rows affected → not found or already deleted (handler returns 404).
+func (q *Queries) SoftDeleteSite(ctx context.Context, id pgtype.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, softDeleteSite, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const updateSite = `-- name: UpdateSite :one
@@ -128,8 +146,8 @@ UPDATE sites SET
     lng          = COALESCE($7, lng),
     status       = COALESCE($8, status),
     updated_at   = now()
-WHERE id = $9
-RETURNING id, name, code, city, country, country_code, lat, lng, status, created_at, updated_at
+WHERE id = $9 AND deleted_at IS NULL
+RETURNING id, name, code, city, country, country_code, lat, lng, status, created_at, updated_at, deleted_at
 `
 
 type UpdateSiteParams struct {
@@ -170,6 +188,7 @@ func (q *Queries) UpdateSite(ctx context.Context, arg UpdateSiteParams) (Site, e
 		&i.Status,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DeletedAt,
 	)
 	return i, err
 }
