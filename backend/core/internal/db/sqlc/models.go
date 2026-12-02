@@ -10,6 +10,34 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type MetricPoint struct {
+	Time       pgtype.Timestamptz `json:"time"`
+	ResourceID pgtype.UUID        `json:"resource_id"`
+	Name       string             `json:"name"`
+	Device     string             `json:"device"`
+	Value      float64            `json:"value"`
+}
+
+type MetricPoints1h struct {
+	Bucket     interface{} `json:"bucket"`
+	ResourceID pgtype.UUID `json:"resource_id"`
+	Name       string      `json:"name"`
+	Device     string      `json:"device"`
+	Avg        float64     `json:"avg"`
+	Min        interface{} `json:"min"`
+	Max        interface{} `json:"max"`
+}
+
+type MetricPoints1m struct {
+	Bucket     interface{} `json:"bucket"`
+	ResourceID pgtype.UUID `json:"resource_id"`
+	Name       string      `json:"name"`
+	Device     string      `json:"device"`
+	Avg        float64     `json:"avg"`
+	Min        interface{} `json:"min"`
+	Max        interface{} `json:"max"`
+}
+
 type Resource struct {
 	ID          pgtype.UUID        `json:"id"`
 	SiteID      pgtype.UUID        `json:"site_id"`
