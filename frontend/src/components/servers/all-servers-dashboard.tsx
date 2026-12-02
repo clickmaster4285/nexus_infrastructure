@@ -1,21 +1,30 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
+import { Download, RefreshCw, Search } from "lucide-react";
 
 import { PageHeader } from "@/components/layout/page-header";
-import { Card } from "@/components/ui/card";
+import { ResourcesTable } from "@/components/resources/resources-table";
 import { MetricCard } from "@/components/shared/metric-card";
-import { AddServerDialog } from "@/components/servers/add-server-dialog";
-import { AllServersTable } from "@/components/servers/all-servers-table";
-import { ServerToolbar, defaultServerFilters, type ServerFilters } from "@/components/servers/server-toolbar";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useResources } from "@/hooks/useResources";
+import { useSites } from "@/hooks/useSites";
+import { getApiErrorMessage } from "@/lib/api";
+import { RESOURCE_STATUSES, type Resource } from "@/lib/resources-api";
+import type { Site } from "@/lib/sites-api";
+import type { MetricStat } from "@/mocks/dashboard";
 import {
-  serverGroupName,
-  serverStats,
-  servers as initialServers,
-  type Server,
-} from "@/mocks/servers";
+  RESOURCE_SOURCE_LABEL,
+  RESOURCE_STATUS_LABEL,
+  countResourcesBy,
+  resourceAttr,
+  resourceMatches,
+} from "@/utils/resourceStats";
+import { percentOf } from "@/utils/siteStats";
 
-const PAGE_SIZE = 20;
+const ALL = "all";
 
 function downloadCsv(filename: string, rows: string[][]) {
   const csv = rows.map((row) => row.map((value) => `"${String(value).replaceAll('"', '""')}"`).join(",")).join("\n");
@@ -26,151 +35,126 @@ function downloadCsv(filename: string, rows: string[][]) {
   URL.revokeObjectURL(link.href);
 }
 
-const csvHeaders = ["Server", "Hostname", "OS", "Environment", "Provider", "Location", "CPU", "Memory", "Disk", "Network", "Uptime", "Agent", "Health", "Alerts"];
+const csvHeaders = ["Server", "Hostname", "Site", "IP", "Public IP", "Vendor", "Model", "OS", "Environment", "Status", "Source", "Last Seen"];
 
-const serverToCsvRow = (server: Server) => [
-  server.name,
-  server.host,
-  server.os,
-  server.environment,
-  server.provider,
-  server.location,
-  `${server.cpu}%`,
-  `${server.memory}%`,
-  `${server.disk}%`,
-  server.network,
-  server.uptime,
-  server.agent,
-  server.health,
-  String(server.alerts),
-];
+function serverToCsvRow(server: Resource, site: Site | undefined): string[] {
+  return [
+    server.name,
+    server.hostname,
+    site ? `${site.code} ${site.name}` : "",
+    server.ip ?? "",
+    server.publicIp ?? "",
+    server.vendor,
+    server.model,
+    resourceAttr(server, "os"),
+    server.environment,
+    RESOURCE_STATUS_LABEL[server.status],
+    RESOURCE_SOURCE_LABEL[server.source],
+    server.lastSeenAt ?? "",
+  ];
+}
+
+function TableMessage({ children }: { children: ReactNode }) {
+  return <div className="grid min-h-[10rem] place-items-center px-4 text-center text-[0.75rem] text-muted-foreground">{children}</div>;
+}
 
 export function AllServersDashboard() {
-  const [servers, setServers] = useState<Server[]>(initialServers);
-  const [search, setSearch] = useState("");
-  const [filters, setFilters] = useState<ServerFilters>(defaultServerFilters);
-  const [page, setPage] = useState(1);
-  const [addDialogOpen, setAddDialogOpen] = useState(false);
+  const serversQuery = useResources({ kind: "server" });
+  const sitesQuery = useSites();
+  const servers = useMemo(() => serversQuery.data ?? [], [serversQuery.data]);
+  const sitesById = useMemo(() => new Map((sitesQuery.data ?? []).map((site) => [site.id, site])), [sitesQuery.data]);
 
-  const filteredServers = useMemo(
-    () =>
-      servers.filter((server) => {
-        const term = search.trim().toLowerCase();
-        const matchesSearch =
-          !term || [server.name, server.host, server.ip, server.publicIp].some((value) => value?.toLowerCase().includes(term));
-        const matchesStatus =
-          filters.status === "All" ||
-          (filters.status === "Online"
-            ? server.agent === "Online"
-            : filters.status === "Offline"
-              ? server.health === "Offline"
-              : server.health === filters.status);
-        const matchesOs = filters.os === "All" || server.os === filters.os;
-        const matchesEnvironment = filters.environment === "All" || server.environment === filters.environment;
-        const matchesProvider = filters.provider === "All" || server.provider === filters.provider;
-        const group = serverGroupName(server);
-        const matchesGroup = filters.group === "All" || group === filters.group;
-        const matchesAgent = filters.agent === "All" || server.agent === filters.agent;
-        return matchesSearch && matchesStatus && matchesOs && matchesEnvironment && matchesProvider && matchesGroup && matchesAgent;
-      }),
-    [servers, search, filters],
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState<string>(ALL);
+  const [siteId, setSiteId] = useState<string>(ALL);
+  const [environment, setEnvironment] = useState<string>(ALL);
+
+  // Filter options come from the data, so they never offer a value with zero rows.
+  const siteOptions = useMemo(
+    () => [...new Set(servers.map((server) => server.siteId))].map((id) => sitesById.get(id)).filter((site): site is Site => Boolean(site)).sort((a, b) => a.code.localeCompare(b.code)),
+    [servers, sitesById],
+  );
+  const environmentOptions = useMemo(() => [...new Set(servers.map((server) => server.environment).filter(Boolean))].sort(), [servers]);
+
+  const filtered = useMemo(
+    () => servers.filter((server) =>
+      resourceMatches(server, search)
+      && (status === ALL || server.status === status)
+      && (siteId === ALL || server.siteId === siteId)
+      && (environment === ALL || server.environment === environment)),
+    [servers, search, status, siteId, environment],
   );
 
-  const pageCount = Math.max(1, Math.ceil(filteredServers.length / PAGE_SIZE));
-  const visibleServers = filteredServers.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const counts = useMemo(() => countResourcesBy(servers, "status"), [servers]);
+  const total = servers.length;
+  const value = (n: number | undefined) => (serversQuery.isPending ? "—" : `${n ?? 0}`);
+  const stats: MetricStat[] = [
+    { label: "Total Servers", value: value(total), change: `Across ${siteOptions.length} ${siteOptions.length === 1 ? "site" : "sites"}`, trend: "flat", tone: "blue", icon: "server" },
+    { label: "Online", value: value(counts.online), change: `${percentOf(counts.online ?? 0, total)} of total`, trend: "flat", tone: "green", icon: "online" },
+    { label: "Degraded", value: value(counts.degraded), change: `${percentOf(counts.degraded ?? 0, total)} of total`, trend: "flat", tone: "amber", icon: "warning" },
+    { label: "Offline", value: value(counts.offline), change: `${percentOf(counts.offline ?? 0, total)} of total`, trend: "flat", tone: "red", icon: "offline" },
+    { label: "In Maintenance", value: value(counts.maintenance), change: `${percentOf(counts.maintenance ?? 0, total)} of total`, trend: "flat", tone: "blue", icon: "calendar-clock" },
+    { label: "Pending Approval", value: value(counts.pending), change: "Discovered, not approved", trend: "flat", tone: "purple", icon: "boxes" },
+  ];
 
-  const onlineCount = servers.filter((server) => server.agent === "Online").length;
-  const offlineCount = servers.filter((server) => server.health === "Offline").length;
-  const degradedCount = servers.filter((server) => server.health === "Degraded").length;
-  const pendingCount = servers.filter((server) => server.agent === "Pending").length;
-  const healthyPercent = servers.length ? Math.round((onlineCount / servers.length) * 100) : 0;
-  const pendingPercent = servers.length ? Math.round((pendingCount / servers.length) * 100) : 0;
+  const refreshing = serversQuery.isFetching || sitesQuery.isFetching;
+  const refresh = () => { void serversQuery.refetch(); void sitesQuery.refetch(); };
+  const exportCsv = () => downloadCsv("nexus-servers.csv", [csvHeaders, ...filtered.map((server) => serverToCsvRow(server, sitesById.get(server.siteId)))]);
 
-  const metricCards = serverStats.map((item) => ({
-    ...item,
-    ...(item.label === "Total Servers" ? { value: String(servers.length) } : {}),
-    ...(item.label === "Online Servers" ? { value: String(onlineCount), change: `${healthyPercent}% of total` } : {}),
-    ...(item.label === "Offline Servers" ? { value: String(offlineCount), change: `${servers.length ? Math.round((offlineCount / servers.length) * 100) : 0}% of total` } : {}),
-    ...(item.label === "Degraded Servers" ? { value: String(degradedCount), change: `${servers.length ? Math.round((degradedCount / servers.length) * 100) : 0}% of total` } : {}),
-    ...(item.label === "Agent Healthy" ? { value: `${onlineCount} / ${servers.length}`, change: `${healthyPercent}% healthy` } : {}),
-    ...(item.label === "Pending Enrollment" ? { value: String(pendingCount), change: `${pendingPercent}% pending` } : {}),
-  }));
+  let body: ReactNode;
+  if (serversQuery.isPending) body = <TableMessage>Loading servers…</TableMessage>;
+  else if (serversQuery.isError) body = <TableMessage><span>Could not load servers: {getApiErrorMessage(serversQuery.error)}. <button type="button" onClick={refresh} className="font-semibold text-primary hover:underline">Retry</button></span></TableMessage>;
+  else if (total === 0) body = <TableMessage>No servers yet. Servers appear here once they are added to a site or reported by the monitoring agent.</TableMessage>;
+  else if (filtered.length === 0) body = <TableMessage>No servers match these filters.</TableMessage>;
+  else body = <div className="px-3 pt-2"><ResourcesTable resources={filtered} sitesById={sitesById} detailLabel="Operating System" /></div>;
 
-  function updateFilter(key: keyof ServerFilters, value: string) {
-    setFilters((current) => ({ ...current, [key]: value }));
-    setPage(1);
-  }
-
-  function updateSearch(value: string) {
-    setSearch(value);
-    setPage(1);
-  }
-
-  function exportCsv() {
-    downloadCsv("nexus-servers.csv", [csvHeaders, ...filteredServers.map(serverToCsvRow)]);
-  }
-
-  function addServer(name: string, environment: string) {
-    const template = initialServers[0];
-    const created: Server = {
-      ...template,
-      id: `srv-${Date.now()}`,
-      name,
-      host: `${name}.example.com`,
-      ip: "10.10.9.10",
-      publicIp: "Pending",
-      environment,
-      provider: "AWS",
-      location: "Frankfurt, Germany",
-      uptime: "—",
-      agent: "Pending",
-      heartbeat: "Not enrolled",
-      cpu: 0,
-      memory: 0,
-      disk: 0,
-      network: "—",
-      health: "Pending",
-      alerts: 0,
-      tags: [environment.toLowerCase(), "new"],
-    };
-    setServers((current) => [created, ...current]);
-    setSearch("");
-    setFilters(defaultServerFilters);
-    setPage(1);
-    setAddDialogOpen(false);
-  }
+  const selectClass = "h-[2.375rem] w-[9rem] text-[0.75rem]";
 
   return (
-    <>
-      <div className="min-w-0">
-          <PageHeader breadcrumbs={["Infrastructure", "All Servers"]} title="All Servers" subtitle="Monitor and manage your infrastructure fleet" />
-        <section aria-label="Fleet summary" className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-2.5 xl:grid-cols-6">
-            {metricCards.map((item) => (
-              <MetricCard key={item.label} item={item} className="h-[5.375rem]" labelClassName="text-[0.6875rem]" trendClassName="text-[0.625rem]" />
-            ))}
-          </section>
+    <div className="min-w-0">
+      <PageHeader breadcrumbs={["Infrastructure", "All Servers"]} title="All Servers" subtitle="Every server across your sites, from the resource inventory" showRefresh={false} />
 
-          <Card className="mt-2.5 overflow-hidden">
-            <ServerToolbar
-              search={search}
-              filters={filters}
-              onSearchChange={updateSearch}
-              onFilterChange={updateFilter}
-              onAddServer={() => setAddDialogOpen(true)}
-              onExport={exportCsv}
-            />
-            <AllServersTable
-              servers={visibleServers}
-              totalFiltered={filteredServers.length}
-              page={page}
-              pageCount={pageCount}
-              pageSize={PAGE_SIZE}
-              onPageChange={setPage}
-            />
-          </Card>
-      </div>
+      <section aria-label="Fleet summary" className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-2.5 xl:grid-cols-6">
+        {stats.map((item) => <MetricCard key={item.label} item={item} className="h-[5.375rem]" labelClassName="text-[0.6875rem]" trendClassName="text-[0.625rem]" />)}
+      </section>
 
-      <AddServerDialog open={addDialogOpen} onOpenChange={setAddDialogOpen} onAdd={addServer} />
-    </>
+      <Card className="mt-2.5 overflow-hidden">
+        <div className="flex flex-wrap items-center gap-2.5 border-b border-border p-3">
+          <label className="flex h-[2.375rem] min-w-[13.75rem] flex-1 cursor-text items-center gap-2.5 rounded-md border border-input bg-card px-3 text-muted-foreground transition-colors focus-within:ring-2 focus-within:ring-ring">
+            <Search size={16} aria-hidden="true" />
+            <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search servers, hostnames, IPs, vendors or tags..." aria-label="Search servers" className="w-full min-w-0 bg-transparent text-[0.8125rem] text-foreground outline-none placeholder:text-muted-foreground" />
+          </label>
+          <Select value={status} onValueChange={setStatus}>
+            <SelectTrigger className={selectClass} aria-label="Filter by status"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL}>Status: All</SelectItem>
+              {RESOURCE_STATUSES.map((s) => <SelectItem key={s} value={s}>{RESOURCE_STATUS_LABEL[s]}</SelectItem>)}
+            </SelectContent>
+          </Select>
+          <Select value={siteId} onValueChange={setSiteId}>
+            <SelectTrigger className={selectClass} aria-label="Filter by site"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL}>Site: All</SelectItem>
+              {siteOptions.map((site) => <SelectItem key={site.id} value={site.id}>{site.code} · {site.city || site.name}</SelectItem>)}
+            </SelectContent>
+          </Select>
+          <Select value={environment} onValueChange={setEnvironment}>
+            <SelectTrigger className={selectClass} aria-label="Filter by environment"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL}>Environment: All</SelectItem>
+              {environmentOptions.map((env) => <SelectItem key={env} value={env}>{env}</SelectItem>)}
+            </SelectContent>
+          </Select>
+          <div className="ml-auto flex gap-2">
+            <Button variant="outline" onClick={exportCsv} disabled={filtered.length === 0}><Download size={13} aria-hidden="true" />Export</Button>
+            <Button variant="outline" onClick={refresh} disabled={refreshing} aria-label="Refresh servers"><RefreshCw size={14} className={refreshing ? "animate-spin" : undefined} /></Button>
+          </div>
+        </div>
+        {body}
+        <p className="mx-3 mb-3 mt-2 border-t border-border pt-2 text-[0.6875rem] text-muted-foreground">
+          {serversQuery.isSuccess && total > 0 && `${filtered.length} of ${total} servers · `}CPU, memory, disk and uptime arrive with the monitoring agent (Phase 3).
+        </p>
+      </Card>
+    </div>
   );
 }

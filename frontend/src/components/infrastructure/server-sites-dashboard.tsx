@@ -1,26 +1,31 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState } from "react";
 import dynamic from "next/dynamic";
+import Link from "next/link";
 import { Globe2, Pencil, Plus, RefreshCw } from "lucide-react";
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
 
 import { SiteFormDialog } from "@/components/infrastructure/site-form-dialog";
+import { PanelMessage, SiteStatusBadge, siteLocation } from "@/components/infrastructure/site-ui";
 import { PageHeader } from "@/components/layout/page-header";
 import { CountryFlag } from "@/components/shared/country-flag";
 import { MetricCard } from "@/components/shared/metric-card";
 import { Panel } from "@/components/shared/panel";
 import { Button } from "@/components/ui/button";
+import { useResources } from "@/hooks/useResources";
 import { useSites } from "@/hooks/useSites";
 import { getApiErrorMessage } from "@/lib/api";
-import { SITE_STATUSES, type Site, type SiteStatus } from "@/lib/sites-api";
+import { SITE_STATUSES, type Site } from "@/lib/sites-api";
 import type { MetricStat } from "@/mocks/dashboard";
+import { countResourcesBySite } from "@/utils/resourceStats";
 import {
   SITE_STATUS_COLOR,
   SITE_STATUS_LABEL,
   countSitesByStatus,
   groupSitesByCountry,
   percentOf,
+  siteDetailPath,
   siteToMapSite,
 } from "@/utils/siteStats";
 
@@ -55,26 +60,10 @@ function StatusDonut({ data, centerValue, centerLabel }: { data: { name: string;
   );
 }
 
-function StatusBadge({ status }: { status: SiteStatus }) {
-  const style: Record<SiteStatus, string> = {
-    healthy: "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300",
-    degraded: "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300",
-    offline: "bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300",
-    maintenance: "bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300",
-  };
-  return <span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-1 text-[0.6875rem] font-semibold ${style[status]}`}><i className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: SITE_STATUS_COLOR[status] }} />{SITE_STATUS_LABEL[status]}</span>;
-}
-
-function PanelMessage({ children }: { children: ReactNode }) {
-  return <div className="grid min-h-[9rem] flex-1 place-items-center px-4 text-center text-[0.75rem] text-muted-foreground">{children}</div>;
-}
-
-function siteLocation(site: Site): string {
-  return [site.city, site.country].filter(Boolean).join(", ") || "—";
-}
-
 export function ServerSitesDashboard() {
   const { data: sites = [], isPending, isError, error, refetch, isFetching } = useSites();
+  const resourcesQuery = useResources();
+  const resourceCounts = useMemo(() => countResourcesBySite(resourcesQuery.data ?? []), [resourcesQuery.data]);
   const [notice, setNotice] = useState("");
   const [formOpen, setFormOpen] = useState(false);
   const [editingSite, setEditingSite] = useState<Site | null>(null);
@@ -157,13 +146,14 @@ export function ServerSitesDashboard() {
         {stateMessage ? <PanelMessage>{stateMessage}</PanelMessage> : (
           <div className="overflow-x-auto pt-2">
             <table className="w-full min-w-[45rem] text-left text-[0.75rem]">
-              <thead><tr className="border-b border-border text-muted-foreground">{["Code", "Name", "Location", "Status", "Coordinates", "Updated", "Actions"].map((heading) => <th key={heading} className={`whitespace-nowrap px-2 pb-2 font-semibold ${heading === "Actions" ? "text-center" : ""}`}>{heading}</th>)}</tr></thead>
+              <thead><tr className="border-b border-border text-muted-foreground">{["Code", "Name", "Location", "Status", "Resources", "Coordinates", "Updated", "Actions"].map((heading) => <th key={heading} className={`whitespace-nowrap px-2 pb-2 font-semibold ${heading === "Actions" ? "text-center" : ""}`}>{heading}</th>)}</tr></thead>
               <tbody>{sites.map((site) => (
                 <tr key={site.id} className="h-[2.75rem] border-b border-border/70 last:border-0">
                   <td className="whitespace-nowrap px-2 font-semibold text-foreground">{site.code}</td>
-                  <td className="whitespace-nowrap px-2 text-foreground">{site.name}</td>
+                  <td className="whitespace-nowrap px-2"><Link href={siteDetailPath(site.id)} className="font-medium text-primary hover:underline">{site.name}</Link></td>
                   <td className="whitespace-nowrap px-2 text-muted-foreground"><span className="inline-flex items-center gap-2"><CountryFlag code={site.countryCode} name={site.country || site.countryCode} />{siteLocation(site)}</span></td>
-                  <td className="px-2"><StatusBadge status={site.status} /></td>
+                  <td className="px-2"><SiteStatusBadge status={site.status} /></td>
+                  <td className="whitespace-nowrap px-2 tabular-nums text-foreground">{resourcesQuery.isPending ? "—" : resourceCounts.get(site.id) ?? 0}</td>
                   <td className="whitespace-nowrap px-2 tabular-nums text-muted-foreground">{site.lat.toFixed(4)}, {site.lng.toFixed(4)}</td>
                   <td className="whitespace-nowrap px-2 text-muted-foreground">{dateFormat.format(new Date(site.updatedAt))}</td>
                   <td className="w-16 px-2 text-center align-middle"><button type="button" aria-label={`Edit ${site.code}`} title={`Edit ${site.code}`} onClick={() => openEdit(site)} className="mx-auto inline-flex h-8 w-8 items-center justify-center rounded-lg border-0 bg-transparent text-muted-foreground shadow-none transition-colors hover:bg-accent hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"><Pencil size={16} /></button></td>

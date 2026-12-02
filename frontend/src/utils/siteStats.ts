@@ -76,3 +76,8 @@ export function siteToMapSite(site: Site): NocMapSite {
     servers: [],
   };
 }
+
+/** Route of the Site Detail page. */
+export function siteDetailPath(siteId: string): string {
+  return `/infrastructure/server-sites/${encodeURIComponent(siteId)}`;
+}
