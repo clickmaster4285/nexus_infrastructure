@@ -1,0 +1,257 @@
+# Phase 3 — Step 3a: host agent + metrics
+
+_Last updated: 2026-12-02 · Status: design (not started)_
+
+Roadmap parent: [PLAN.md](../PLAN.md) (Phase 3 list). Previous step: [PHASE2.md](PHASE2.md) (sites + resources). Local Docker / ports: [LOCAL_INFRA.md](LOCAL_INFRA.md). Go layout: [BACKEND.md](BACKEND.md).
+
+---
+
+## Why
+
+Every Nexus page still shows inventory only. CPU, memory, disk and network are "coming in Phase 3". Step 3a makes one real Linux server report live metrics into Nexus, so:
+
+- the resource detail page shows real charts instead of a placeholder;
+- `last_seen_at` / "agent offline" become real;
+- the next Phase 3 steps (alert rules → alerts → incidents → audit) have real data to fire on. PLAN.md's Phase 3 "done when" is *a real host reporting high CPU fires an alert*; this step delivers the "real host reporting" half.
+
+**First target:** a spare Linux PC on the same LAN as the dev machine (`192.168.88.x`, API at `192.168.88.36:5000`). Real servers come later, so security is built properly now even though packaging stays simple.
+
+## Goals
+
+1. A small **agent** installed on a Linux host enrolls itself into a chosen site, shows up as a **pending** server, and after **Approve** reports metrics every **15 s**.
+2. Metrics are stored in **TimescaleDB** with automatic roll-ups and retention.
+3. The **resource detail page** shows current values and charts (1h / 24h / 7d / 30d).
+4. The UI shows when an agent has **stopped reporting** (~1 min).
+5. Each agent has **its own key**; one host can be revoked without touching others.
+
+## Non-goals (this step)
+
+- Alert rules, alerts, incidents, notifications (next Phase 3 steps).
+- Process / service lists, logs, events.
+- Windows agent (the Go code should not block it, but it isn't built or tested).
+- Agent auto-update, a binary download endpoint, an install script served by the API.
+- HTTPS / TLS termination (LAN only for now — **required before real servers**, see Constraints).
+- Network devices / SNMP (Phase 4, Python adapters).
+- CPU / memory columns on All Servers (optional follow-up, see Steps).
+
+## Anti-goals (would make this a failure even if charts appear)
+
+- One host can write metrics or inventory for **another** resource.
+- Agent keys or enrollment tokens stored **in plain text** in the DB.
+- The agent needs **root** or opens an **inbound port**.
+- Metrics tables **grow forever** (no retention).
+- The agent noticeably loads the host (target: < 1 % CPU, < 30 MB RAM).
+
+## Constraints
+
+- Agents connect **outward only** to the Nexus API (PHASE2 decision). Nexus never connects into a host.
+- Go core stays the only API (`backend/core`); chi + sqlc + goose; Postgres/TimescaleDB in `nexus-db`.
+- **The user runs goose** — migrations are written here, the command is handed over.
+- Don't stop the user's API on :5000 during development; test on another port (e.g. `:5099`, `PORT=:5099`).
+- No test suite in the repo (removed on purpose). Verify with scratch tests via `go test -overlay` (nothing written to the repo) and real runs.
+- Before any real (non-LAN) server: HTTPS in front of the API (reverse proxy) and the agent refuses `http://` unless `--insecure-http` is set.
+
+---
+
+## Approaches considered
+
+| | Approach | Trade-off |
+|---|---|---|
+| **A ✅ chosen** | **Own Go agent** (`backend/agent`, gopsutil, JSON over HTTP) | Enrollment, per-agent key, machine-ID de-dup, inventory and pending approval work exactly as designed; one static binary; Windows later is a build flag. Cost: we write ~few hundred lines of collection code. |
+| B | Telegraf pushing JSON to our ingest | Mature collection, but knows nothing about enrollment/keys/inventory; per-host hand-written config containing a secret; still needs a helper for enrollment; another product to install/upgrade everywhere. |
+| C | OpenTelemetry Collector (hostmetrics → OTLP) | Standard, useful for traces later, but our API would need OTLP (protobuf) ingest, large binary per host, same enrollment gap. |
+| ✗ | Prometheus node_exporter | Server **pulls** from hosts → breaks "outward only". Dropped. |
+
+Chosen by Claude (user handed over the "how"); can be revisited — the ingest API is plain JSON, so B/C could be bolted on later via an adapter.
+
+---
+
+## Turning on TimescaleDB
+
+The `timescale/timescaledb:latest-pg16` image already **loads** the extension (`SHOW shared_preload_libraries` → `timescaledb`, version 2.32.1 available). It only has to be **enabled once per database**:
+
+```sql
+CREATE EXTENSION IF NOT EXISTS timescaledb;
+```
+
+That line goes in the first Step 3a migration (so every environment gets it via goose). Check afterwards:
+
+```sql
+SELECT extname, extversion FROM pg_extension WHERE extname = 'timescaledb';
+```
+
+What it gives us:
+
+| Feature | Used for |
+|---|---|
+| **Hypertable** (`create_hypertable`) | `metric_points` is split into time chunks automatically; old chunks drop cheaply. |
+| **Continuous aggregates** | Pre-computed 1-minute and 1-hour averages so 7d/30d charts are fast. |
+| **Retention policies** (`add_retention_policy`) | Delete raw points after 7 days, 1-minute after 90 days, 1-hour after 1 year. |
+| **Compression** (optional) | Compress raw chunks older than 1 day (~10× smaller). |
+
+**Deployment assumption:** production runs the self-hosted `timescale/timescaledb` image (PLAN.md decision). Continuous aggregates, retention and compression are Timescale Community-licence features, not available on Apache-only builds or managed Postgres (RDS/Azure); moving there later would need a fallback for the roll-ups. _(Claude's call.)_
+
+**goose gotcha:** goose wraps each migration in a transaction, but `CREATE MATERIALIZED VIEW … WITH (timescaledb.continuous)` **cannot run inside a transaction**. That migration must start with `-- +goose NO TRANSACTION`.
+
+**sqlc gotcha:** sqlc reads `migrations/` as the schema. If it can't parse the Timescale-specific DDL (continuous aggregates, `SELECT create_hypertable(...)`), either keep that DDL in migrations sqlc can still parse, or query the aggregate views with hand-written pgx code. The builder decides once they see what sqlc accepts.
+
+---
+
+## Design
+
+### How a server joins
+
+```
+Nexus UI (Site Detail → "Install agent")
+   │ 1. create enrollment token (site, label, expires 24h default)  → shown ONCE
+   ▼
+Linux host:  sudo nexus-agent enroll --url http://192.168.88.36:5000 --token <TOKEN>
+   │ 2. POST /agent/v1/enroll  {token, machineId, inventory}
+   ▼
+Go API: token valid & not expired/revoked?
+   ├─ live resource with external_id "machine:<machine-id>" exists?
+   │    ├─ request also carries that resource's current agent key  → reuse, keep status, rotate key
+   │    ├─ same site as the token (no old key)                     → reuse, rotate key, status → pending (re-approve)
+   │    └─ different site (no old key)                             → 409 "machine already enrolled at <site>"
+   └─ else create resource {kind: server, site: token's site, source: agent, status: pending}
+   │ 3. returns {agentId, agentKey, resourceId, intervalSeconds: 15}   (key shown only here)
+   ▼
+Host stores key in /var/lib/nexus-agent/agent.key (0600) → systemd runs `nexus-agent run`
+   ▼
+Nexus UI: server appears in the site as "Pending approval" → Approve (already built)
+```
+
+- **Enrollment tokens are reusable until they expire** (default 24 h, max 7 d) or are revoked, so one token can enroll several hosts at a site. Stored hashed (SHA-256, same `hashToken` as sessions).
+- **Agent key:** 32 random bytes, base64url, stored hashed. Sent as `Authorization: Bearer <key>` on every agent request. Re-enrolling the same machine revokes its previous key.
+- **Machine identity:** `/etc/machine-id` → `external_id = "machine:<id>"` (PHASE2 convention). Reinstalling the agent on the same OS reuses the same resource and its history.
+- **No silent takeover (anti-goal 1):** a token holder can't grab another host's resource by sending its machine-id. Re-enrolling keeps status only with proof (the old `agent.key`, which `enroll` sends if present); otherwise only within the token's site and the resource drops back to **pending** for a person to re-approve. Cloned VMs / golden images sharing a machine-id therefore surface as pending instead of fighting quietly. A different site → 409. _(Claude's call.)_
+- **Attach to a hand-added server (user decision 2026-12-02):** the Install Agent dialog has an optional "Attach to existing server" picker (servers at that site without a live agent). A token created that way carries `resource_id`; enrolling with it fills in **that** resource instead of creating one: sets `external_id = machine:<id>`, `source` → `agent`, `last_seen_at`, and from then on the agent owns `hostname`, `ip` and the agent attributes; `name`, `environment`, `tags`, `status`, `vendor`, `model`, `site` stay as the person set them (status is not reset to pending — a person chose this server). An attach token is **single-use** (spent after one successful enroll) and is refused (409) if that resource already has a live agent or another live resource already has the same machine-id.
+- **Deleted resources:** `requireAgent` also checks the resource is live — a soft-deleted (or rejected) server's agent gets **401**. Re-enrolling that machine creates a **new** resource; the deleted one's metrics are not re-attached (they age out via retention). _(Claude's call.)_
+- **Pending resources still receive metrics**, so history is already there when someone approves. (Revoked keys get 401.)
+
+### Data model (new tables)
+
+```sql
+enrollment_tokens (
+  id UUID PK, site_id UUID FK sites, label TEXT, token_hash TEXT UNIQUE,
+  resource_id UUID FK resources NULL,   -- set = "attach to this existing server" (single host)
+  expires_at TIMESTAMPTZ, revoked_at TIMESTAMPTZ NULL, uses INT DEFAULT 0,
+  created_by UUID FK users, created_at TIMESTAMPTZ
+)
+
+agents (
+  id UUID PK, resource_id UUID FK resources, key_hash TEXT UNIQUE,
+  machine_id TEXT, version TEXT, enrolled_via UUID FK enrollment_tokens NULL,
+  last_seen_at TIMESTAMPTZ NULL, revoked_at TIMESTAMPTZ NULL, created_at TIMESTAMPTZ
+)
+-- at most one live (non-revoked) agent per resource: partial unique index
+
+metric_points (            -- hypertable on "time", 1-day chunks
+  time TIMESTAMPTZ NOT NULL, resource_id UUID NOT NULL,
+  name TEXT NOT NULL,       -- e.g. cpu.usage_pct
+  device TEXT NOT NULL DEFAULT '',  -- mount point / interface, '' for host-wide
+  value DOUBLE PRECISION NOT NULL
+)
+-- index (resource_id, name, device, time DESC)
+-- no FK to resources (hypertable FKs are costly); resource_id comes from the authenticated agent
+
+metric_points_1m, metric_points_1h   -- continuous aggregates: avg / min / max per bucket
+```
+
+**Narrow table** (one row per metric value) rather than one wide row per host: SNMP devices and new metrics later need no schema change. Volume is fine: ~25 series × 4/min ≈ 150k rows/day/host; 7 days raw ≈ 1M rows per host.
+
+**Retention:** raw 7 d · 1-minute 90 d · 1-hour 1 year. Compression of raw chunks after 1 day: optional, builder's call.
+
+### Metrics the agent sends (v1)
+
+| Name | Device | Unit |
+|---|---|---|
+| `cpu.usage_pct` | — | % (agent computes from deltas) |
+| `load.1`, `load.5`, `load.15` | — | load avg |
+| `mem.used_pct`, `mem.used_bytes`, `mem.total_bytes` | — | %, bytes |
+| `swap.used_pct` | — | % |
+| `disk.used_pct`, `disk.used_bytes`, `disk.total_bytes` | mount point | %, bytes (real filesystems only; skip tmpfs/overlay/squashfs) |
+| `net.rx_bps`, `net.tx_bps` | interface | bits/s (agent computes from deltas; skip `lo`, veth/docker bridges) |
+| `uptime.seconds` | — | s |
+
+Inventory (on start, then hourly or when it changes): hostname, OS name + version, kernel, CPU model + cores, total RAM, disks, primary IP + all IPs, MACs, agent version. Mapped onto resource fields (`hostname`, `ip`, `vendor`/`model` if DMI is readable, `attributes.os`, `attributes.kernel`, `attributes.cpuModel`, `attributes.cpuCores`, `attributes.memoryBytes`, …). **Ownership:** agent-owned fields (`hostname`, `ip`, and attributes `os`, `kernel`, `cpu*`, `memoryBytes`, `agentVersion`) are refreshed from every inventory report, so a person's edit to those is overwritten. `name`, `environment`, `tags`, `status`, `site`, `vendor`, `model` are set at enrollment (name = hostname) and never touched by the agent afterwards.
+
+### Agent-facing API (no cookie; `/agent/v1/*`, outside `requireAuth`)
+
+| Endpoint | Auth | Purpose |
+|---|---|---|
+| `POST /agent/v1/enroll` | enrollment token in body | Register; returns `{agentId, agentKey, resourceId, intervalSeconds}` |
+| `POST /agent/v1/metrics` | `Bearer agentKey` | Batch: `{samples: [{time, values: [{name, device, value}]}]}` |
+| `PUT /agent/v1/inventory` | `Bearer agentKey` | Inventory snapshot (see above) |
+
+Rules: body ≤ 1 MB; ≤ 5000 values per request; reject points > 5 min in the future or older than 7 days; unknown metric names accepted (stored as-is, names limited to `[a-z0-9._]`, ≤ 64 chars). Every authenticated call updates `agents.last_seen_at` and `resources.last_seen_at` (at most once per 10 s per agent). Versioned path because agents in the field upgrade slowly.
+
+### Admin API (cookie auth, like the rest)
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /api/sites/:id/enrollment-tokens` | Create token (label, expiresIn, optional `resourceId` to attach) → returns the token **once** |
+| `GET /api/sites/:id/enrollment-tokens` | List (no secrets): label, expires, uses, revoked |
+| `DELETE /api/enrollment-tokens/:id` | Revoke |
+| `GET /api/resources/:id/agent` | Agent info: version, enrolled at, last seen, revoked? |
+| `DELETE /api/resources/:id/agent` | Revoke the agent's key (host gets 401 until re-enrolled) |
+| `GET /api/resources/:id/metrics?names=&from=&to=&step=` | Series for charts. Source picked by range: ≤ 6 h raw (bucketed), ≤ 7 d `_1m`, else `_1h`. Response `{series: [{name, device, points: [[iso, value], …]}]}` |
+| `GET /api/resources/:id/metrics/latest` | Latest value per (name, device) — for the "current" cards |
+
+### The agent program (`backend/agent`, separate Go module)
+
+- Separate module so collection libraries stay out of the API binary. The JSON contract above is the only coupling (documented here; `/agent/v1`).
+- Commands: `nexus-agent enroll --url … --token …` · `nexus-agent run` · `nexus-agent install-service` (writes systemd unit + `nexus-agent` user) · `nexus-agent version`.
+- Files: `/etc/nexus-agent/config.yaml` (url, interval override) · `/var/lib/nexus-agent/agent.key` (0600, owned by `nexus-agent`) · `/var/lib/nexus-agent/state.json` (agentId, resourceId).
+- Runs as unprivileged user `nexus-agent` (reading `/proc`, `/sys`, `statfs` needs no root). Enroll + install-service need `sudo` once.
+- Loop: every 15 s collect → queue → send. If the API is down: keep up to **10 minutes** of samples in memory, retry with backoff (1 s → 60 s), send in order when back. 401 → log loudly, stop sending, keep retrying slowly (a revoked or deleted host shouldn't spin).
+- Collection via `github.com/shirou/gopsutil/v4`.
+- Build: `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o nexus-agent ./cmd/nexus-agent` → copy to the host with `scp`.
+- Logs to stdout → journald (`journalctl -u nexus-agent`).
+
+### Frontend
+
+- **Site Detail → "Install Agent"** dialog (also reachable from a hand-added server's detail page, pre-filled to attach): create a token (label, expiry, optional "Attach to existing server") → shows the token once plus copy-paste commands (`scp` binary, `sudo ./nexus-agent enroll …`, `sudo ./nexus-agent install-service`). Below: list of tokens with revoke.
+- **Resource detail page** (`/infrastructure/resources/[id]`) — replaces the "Monitoring" placeholder:
+  - range picker 1h · 24h · 7d · 30d; auto-refresh every 15 s on 1h;
+  - current-value cards: CPU %, memory %, fullest disk %, network in/out;
+  - charts (Recharts): CPU %, memory %, network rx/tx, disk used % per mount;
+  - **Agent** panel: version, enrolled, last report, "Revoke key" (with confirm).
+- **Offline indicator:** computed in the frontend from `lastSeenAt` for `source = agent` resources: no report for > 60 s → "Agent offline" badge next to the status (detail page, tables). The manual `status` column is left alone; the alert evaluator (next step) will own status changes.
+- Reuse the chart look from the mock Server Details page where it fits (don't copy its mock data).
+
+---
+
+## Steps (each small enough to verify on its own)
+
+| # | Work | Verify |
+|---|---|---|
+| A | Migration: `CREATE EXTENSION timescaledb`; `metric_points` hypertable + index; continuous aggregates (`NO TRANSACTION`); retention (+ optional compression) | User runs goose; `\dx` shows timescaledb; insert/select in a rolled-back tx |
+| B | Migration: `enrollment_tokens`, `agents`; sqlc queries | Rolled-back tx tests |
+| C | Agent API: `/agent/v1/enroll`, `/metrics`, `/inventory` + `requireAgent` middleware | Scratch tests via overlay; curl against API on `:5099` |
+| D | Admin API: tokens create/list/revoke; agent info/revoke; metrics query + latest | Scratch tests; curl |
+| E | `backend/agent`: collect, enroll, run loop, buffer, install-service | Run on the dev PC against `:5099`; data appears in `metric_points` |
+| F | Frontend: Install Agent dialog; resource detail charts + agent panel; offline badge | Browser against `:5099` / restarted `:5000` |
+| G | Deploy to the spare Linux PC (scp + enroll + systemd); end-to-end check | See "Done when" |
+| (opt) | All Servers: CPU / memory columns from `/metrics/latest` | Browser |
+
+## Done when
+
+1. On the spare PC, `sudo nexus-agent enroll …` + `install-service` → the PC appears in the chosen site as **Pending approval** with correct hostname, OS, CPU, RAM and IP.
+2. **Approve** → the detail page shows CPU/memory/disk/network charts that move within ~15 s of load on the PC (`stress`/`yes > /dev/null`).
+3. Stop the agent (`systemctl stop nexus-agent`) → "Agent offline" within ~1 min; start it → back online.
+4. Stop the API for 2–3 minutes, restart it → the gap fills in from the agent's buffer.
+5. Revoke the agent's key → the agent logs 401 and stops sending; re-enroll → same resource, history kept.
+6. Reinstall/re-enroll the same PC → **no duplicate** resource.
+7. Add a server by hand, then install the agent with "Attach to existing server" → the same entry becomes agent-managed (no second entry), name/tags kept.
+8. After the retention windows, old raw data is gone (check with `timescaledb_information.jobs`).
+
+## Left to the builder
+
+- Exact chart styling and colours (follow existing Recharts panels).
+- gopsutil details (which filesystems/interfaces to skip beyond the rules above).
+- Whether to enable compression now.
+- How to make sqlc and the Timescale DDL coexist (see gotcha).
+- Buffer data structure, backoff jitter.
+- Key-file ownership when `enroll` runs before `install-service` creates the `nexus-agent` user (e.g. install-service chowns, or enroll creates the user).
+- Cleaning up the test resource created when the dev PC enrolls against `:5099` (shared DB).
