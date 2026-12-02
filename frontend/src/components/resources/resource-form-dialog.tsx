@@ -2,6 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import axios from "axios";
+import { Trash2 } from "lucide-react";
 
 import { FormField, formInputClass } from "@/components/shared/form-field";
 import { Button } from "@/components/ui/button";
@@ -15,7 +16,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { useCreateResource } from "@/hooks/useResources";
+import { useCreateResource, useDeleteResource, useUpdateResource } from "@/hooks/useResources";
 import { useSites } from "@/hooks/useSites";
 import { getApiErrorMessage } from "@/lib/api";
 import {
@@ -24,10 +25,10 @@ import {
   type CreateResourceInput,
   type Resource,
   type ResourceKind,
+  type ResourceStatus,
+  type UpdateResourceInput,
 } from "@/lib/resources-api";
-import { RESOURCE_KIND_LABEL, RESOURCE_STATUS_LABEL } from "@/utils/resourceStats";
-
-type ManualStatus = (typeof MANUAL_RESOURCE_STATUSES)[number];
+import { RESOURCE_KIND_LABEL, RESOURCE_STATUS_LABEL, resourceAttr } from "@/utils/resourceStats";
 
 type FormValues = {
   siteId: string;
@@ -39,7 +40,8 @@ type FormValues = {
   vendor: string;
   model: string;
   environment: string;
-  status: ManualStatus;
+  /** May be `pending` only when editing a discovered resource that isn't approved yet. */
+  status: ResourceStatus;
   tags: string;
   externalId: string;
   // kind-specific → attributes
@@ -55,11 +57,49 @@ type FieldErrors = Partial<Record<keyof FormValues, string>>;
 const NETWORK_DEVICE_TYPES = ["switch", "router", "firewall", "access-point", "load-balancer", "other"];
 const ENVIRONMENTS = ["Production", "Staging", "Development", "Testing", "Office"];
 
+/** Attribute keys this form manages, per kind. Other keys are left untouched on edit. */
+const MANAGED_ATTRIBUTES: Record<ResourceKind, Array<keyof FormValues>> = {
+  server: ["os", "provider", "role"],
+  network: ["deviceType"],
+  iot: ["deviceType"],
+  storage: ["capacityTB"],
+  other: [],
+};
+const ALL_MANAGED = ["os", "provider", "role", "deviceType", "capacityTB"] as const;
+
 const IPV4 = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
 /** Loose client check; the Go handler (netip.ParseAddr) is the real validator. */
 const looksLikeIp = (value: string) => IPV4.test(value) || (/^[0-9a-fA-F:.]+$/.test(value) && value.includes(":"));
 
-/** Same rules as the Go handler (`createResourceBody.toParams`). */
+const EMPTY: FormValues = {
+  siteId: "", kind: "server", name: "", hostname: "", ip: "", publicIp: "",
+  vendor: "", model: "", environment: "", status: "online", tags: "", externalId: "",
+  os: "", provider: "", role: "", deviceType: "", capacityTB: "",
+};
+
+function toValues(resource: Resource): FormValues {
+  return {
+    siteId: resource.siteId,
+    kind: resource.kind,
+    name: resource.name,
+    hostname: resource.hostname,
+    ip: resource.ip ?? "",
+    publicIp: resource.publicIp ?? "",
+    vendor: resource.vendor,
+    model: resource.model,
+    environment: resource.environment,
+    status: resource.status,
+    tags: resource.tags.join(", "),
+    externalId: resource.externalId ?? "",
+    os: resourceAttr(resource, "os"),
+    provider: resourceAttr(resource, "provider"),
+    role: resourceAttr(resource, "role"),
+    deviceType: resourceAttr(resource, "deviceType"),
+    capacityTB: resourceAttr(resource, "capacityTB"),
+  };
+}
+
+/** Same rules as the Go handler. */
 function validate(values: FormValues): FieldErrors {
   const errors: FieldErrors = {};
   if (!values.siteId) errors.siteId = "Pick a site";
@@ -70,24 +110,26 @@ function validate(values: FormValues): FieldErrors {
   return errors;
 }
 
-/** Kind-specific fields go into `attributes`, using the same keys as the seed data. */
-function toAttributes(values: FormValues): Record<string, unknown> {
-  const pick = (entries: Array<[string, string]>) =>
-    Object.fromEntries(entries.map(([key, value]) => [key, value.trim()]).filter(([, value]) => value !== ""));
-  switch (values.kind) {
-    case "server":
-      return pick([["os", values.os], ["provider", values.provider], ["role", values.role]]);
-    case "network":
-    case "iot":
-      return pick([["deviceType", values.deviceType.trim().toLowerCase().replaceAll(" ", "-")]]);
-    case "storage":
-      return values.capacityTB.trim() ? { capacityTB: Number(values.capacityTB) } : {};
-    default:
-      return {};
+/**
+ * Builds `attributes` from the kind-specific fields. On edit, keys the form
+ * doesn't manage (e.g. from an agent) are kept; managed keys of other kinds are dropped.
+ */
+function toAttributes(values: FormValues, base: Record<string, unknown> = {}): Record<string, unknown> {
+  const attributes: Record<string, unknown> = { ...base };
+  for (const key of ALL_MANAGED) delete attributes[key];
+  for (const key of MANAGED_ATTRIBUTES[values.kind]) {
+    const raw = values[key].trim();
+    if (!raw) continue;
+    if (key === "capacityTB") attributes[key] = Number(raw);
+    else if (key === "deviceType") attributes[key] = raw.toLowerCase().replaceAll(" ", "-");
+    else attributes[key] = raw;
   }
+  return attributes;
 }
 
-function toInput(values: FormValues): CreateResourceInput {
+const splitTags = (tags: string) => tags.split(",").map((tag) => tag.trim()).filter(Boolean);
+
+function toCreateInput(values: FormValues): CreateResourceInput {
   return {
     siteId: values.siteId,
     kind: values.kind,
@@ -98,44 +140,92 @@ function toInput(values: FormValues): CreateResourceInput {
     vendor: values.vendor.trim(),
     model: values.model.trim(),
     environment: values.environment.trim(),
-    status: values.status,
-    tags: values.tags.split(",").map((tag) => tag.trim()).filter(Boolean),
+    status: values.status === "pending" ? "online" : values.status,
+    tags: splitTags(values.tags),
     externalId: values.externalId.trim(),
     attributes: toAttributes(values),
   };
 }
 
+/** Key-order-independent JSON, so `{a,b}` and `{b,a}` compare equal. */
+function stableJson(value: Record<string, unknown>): string {
+  return JSON.stringify(Object.keys(value).sort().map((key) => [key, value[key]]));
+}
+
+/** PATCH only what changed, so the request matches the user's intent. */
+function changedFields(resource: Resource, values: FormValues): UpdateResourceInput {
+  const diff: UpdateResourceInput = {};
+  const text = (key: "name" | "hostname" | "vendor" | "model" | "environment") => {
+    const next = values[key].trim();
+    if (next !== resource[key]) diff[key] = next;
+  };
+  if (values.siteId !== resource.siteId) diff.siteId = values.siteId;
+  if (values.kind !== resource.kind) diff.kind = values.kind;
+  text("name"); text("hostname"); text("vendor"); text("model"); text("environment");
+  if (values.ip.trim() !== (resource.ip ?? "")) diff.ip = values.ip.trim();
+  if (values.publicIp.trim() !== (resource.publicIp ?? "")) diff.publicIp = values.publicIp.trim();
+  if (values.externalId.trim() !== (resource.externalId ?? "")) diff.externalId = values.externalId.trim();
+  if (values.status !== resource.status && values.status !== "pending") diff.status = values.status;
+  const tags = splitTags(values.tags);
+  if (tags.join("\u0000") !== resource.tags.join("\u0000")) diff.tags = tags;
+  const attributes = toAttributes(values, resource.attributes);
+  if (stableJson(attributes) !== stableJson(resource.attributes)) diff.attributes = attributes;
+  return diff;
+}
+
+export type ResourceSavedMode = "created" | "updated" | "deleted";
+
 interface ResourceFormDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Pre-select (and lock) the site, e.g. when opened from a Site Detail page. */
+  /** Edit this resource; omit (or null) to add a new one. */
+  resource?: Resource | null;
+  /** When adding: pre-select (and lock) the site, e.g. from a Site Detail page. */
   siteId?: string;
-  /** Pre-select (and lock) the kind, e.g. "server" from All Servers. */
+  /** When adding: pre-select (and lock) the kind, e.g. "server" from All Servers. */
   kind?: ResourceKind;
-  onCreated?: (resource: Resource) => void;
+  onSaved?: (resource: Resource, mode: ResourceSavedMode) => void;
 }
 
-export function ResourceFormDialog({ open, onOpenChange, siteId, kind, onCreated }: ResourceFormDialogProps) {
+export function ResourceFormDialog({ open, onOpenChange, resource, siteId, kind, onSaved }: ResourceFormDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[calc(100vh-2rem)] w-[min(36rem,calc(100vw-2rem))] overflow-y-auto">
-        {/* Keyed body: state resets every time the dialog opens. */}
-        {open && <ResourceForm key={`${siteId ?? ""}-${kind ?? ""}`} lockedSiteId={siteId} lockedKind={kind} onClose={() => onOpenChange(false)} onCreated={onCreated} />}
+        {/* Keyed body: state resets every time the dialog opens or the target changes. */}
+        {open && (
+          <ResourceForm
+            key={resource?.id ?? `new-${siteId ?? ""}-${kind ?? ""}`}
+            resource={resource ?? null}
+            lockedSiteId={resource ? undefined : siteId}
+            lockedKind={resource ? undefined : kind}
+            onClose={() => onOpenChange(false)}
+            onSaved={onSaved}
+          />
+        )}
       </DialogContent>
     </Dialog>
   );
 }
 
-function ResourceForm({ lockedSiteId, lockedKind, onClose, onCreated }: { lockedSiteId?: string; lockedKind?: ResourceKind; onClose: () => void; onCreated?: (resource: Resource) => void }) {
+function ResourceForm({ resource, lockedSiteId, lockedKind, onClose, onSaved }: {
+  resource: Resource | null;
+  lockedSiteId?: string;
+  lockedKind?: ResourceKind;
+  onClose: () => void;
+  onSaved?: ResourceFormDialogProps["onSaved"];
+}) {
+  const editing = resource !== null;
   const { data: sites = [], isPending: sitesLoading } = useSites();
   const createResource = useCreateResource();
-  const [values, setValues] = useState<FormValues>({
-    siteId: lockedSiteId ?? "", kind: lockedKind ?? "server", name: "", hostname: "", ip: "", publicIp: "",
-    vendor: "", model: "", environment: "", status: "online", tags: "", externalId: "",
-    os: "", provider: "", role: "", deviceType: "", capacityTB: "",
-  });
+  const updateResource = useUpdateResource();
+  const deleteResource = useDeleteResource();
+  const [values, setValues] = useState<FormValues>(resource ? toValues(resource) : { ...EMPTY, siteId: lockedSiteId ?? "", kind: lockedKind ?? "server" });
   const [errors, setErrors] = useState<FieldErrors>({});
   const [formError, setFormError] = useState("");
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+
+  const saving = createResource.isPending || updateResource.isPending;
+  const busy = saving || deleteResource.isPending;
 
   const set = <K extends keyof FormValues>(key: K) => (value: FormValues[K]) => {
     setValues((current) => ({ ...current, [key]: value }));
@@ -146,6 +236,14 @@ function ResourceForm({ lockedSiteId, lockedKind, onClose, onCreated }: { locked
   const lockedSite = lockedSiteId ? sites.find((site) => site.id === lockedSiteId) : undefined;
   const kindLabel = RESOURCE_KIND_LABEL[values.kind].toLowerCase();
 
+  function handleError(err: unknown, fallback: string) {
+    const message = getApiErrorMessage(err, fallback);
+    const status = axios.isAxiosError(err) ? err.response?.status : undefined;
+    if (status === 409) setErrors((current) => ({ ...current, externalId: message }));
+    else if (message === "site not found") setErrors((current) => ({ ...current, siteId: "This site no longer exists" }));
+    else setFormError(message);
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setFormError("");
@@ -153,25 +251,46 @@ function ResourceForm({ lockedSiteId, lockedKind, onClose, onCreated }: { locked
     setErrors(found);
     if (Object.keys(found).length > 0) return;
     try {
-      const created = await createResource.mutateAsync(toInput(values));
-      onCreated?.(created);
+      if (resource) {
+        const diff = changedFields(resource, values);
+        if (Object.keys(diff).length === 0) return onClose();
+        const saved = await updateResource.mutateAsync({ id: resource.id, input: diff });
+        onSaved?.(saved, "updated");
+      } else {
+        const saved = await createResource.mutateAsync(toCreateInput(values));
+        onSaved?.(saved, "created");
+      }
       onClose();
     } catch (err) {
-      const message = getApiErrorMessage(err, "Could not add the resource");
-      const status = axios.isAxiosError(err) ? err.response?.status : undefined;
-      if (status === 409) setErrors((current) => ({ ...current, externalId: message }));
-      else if (message === "site not found") setErrors((current) => ({ ...current, siteId: "This site no longer exists" }));
-      else setFormError(message);
+      handleError(err, resource ? "Could not save the resource" : "Could not add the resource");
     }
   }
 
-  const saving = createResource.isPending;
+  async function handleDelete() {
+    if (!resource) return;
+    setFormError("");
+    try {
+      await deleteResource.mutateAsync(resource.id);
+      onSaved?.(resource, "deleted");
+      onClose();
+    } catch (err) {
+      setConfirmingDelete(false);
+      setFormError(getApiErrorMessage(err, "Could not delete the resource"));
+    }
+  }
+
+  const title = editing
+    ? `Edit ${resource.name}`
+    : `${lockedKind ? `Add ${RESOURCE_KIND_LABEL[lockedKind]}` : "Add Resource"}${lockedSite ? ` to ${lockedSite.code}` : ""}`;
+  const description = editing
+    ? "Update this resource's details. Only changed fields are saved."
+    : `Add a ${lockedKind ? kindLabel : "server, network device or IoT device"} by hand. Agents and network discovery will add them automatically later.`;
 
   return (
     <>
       <DialogHeader>
-        <DialogTitle>{lockedKind ? `Add ${RESOURCE_KIND_LABEL[lockedKind]}` : "Add Resource"}{lockedSite ? ` to ${lockedSite.code}` : ""}</DialogTitle>
-        <DialogDescription>Add a {lockedKind ? kindLabel : "server, network device or IoT device"} by hand. Agents and network discovery will add them automatically later.</DialogDescription>
+        <DialogTitle>{title}</DialogTitle>
+        <DialogDescription>{description}</DialogDescription>
       </DialogHeader>
       <form onSubmit={handleSubmit} noValidate className="grid grid-cols-2 gap-3">
         <FormField label="Site *" error={errors.siteId}>
@@ -243,13 +362,20 @@ function ResourceForm({ lockedSiteId, lockedKind, onClose, onCreated }: { locked
         <FormField label="Environment">
           <Select value={values.environment} onValueChange={set("environment")}>
             <SelectTrigger className={formInputClass} aria-label="Environment"><SelectValue placeholder="Choose (optional)" /></SelectTrigger>
-            <SelectContent>{ENVIRONMENTS.map((env) => <SelectItem key={env} value={env}>{env}</SelectItem>)}</SelectContent>
+            <SelectContent>
+              {/* Keep a non-standard value that came from the API selectable. */}
+              {[...new Set([...ENVIRONMENTS, ...(values.environment ? [values.environment] : [])])].map((env) => <SelectItem key={env} value={env}>{env}</SelectItem>)}
+            </SelectContent>
           </Select>
         </FormField>
         <FormField label="Status">
-          <Select value={values.status} onValueChange={(value) => set("status")(value as ManualStatus)}>
+          <Select value={values.status} onValueChange={(value) => set("status")(value as ResourceStatus)}>
             <SelectTrigger className={formInputClass} aria-label="Status"><SelectValue /></SelectTrigger>
-            <SelectContent>{MANUAL_RESOURCE_STATUSES.map((s) => <SelectItem key={s} value={s}>{RESOURCE_STATUS_LABEL[s]}</SelectItem>)}</SelectContent>
+            <SelectContent>
+              {/* "Pending approval" only shows for a discovered resource; picking any other status approves it. */}
+              {resource?.status === "pending" && <SelectItem value="pending" disabled>{RESOURCE_STATUS_LABEL.pending}</SelectItem>}
+              {MANUAL_RESOURCE_STATUSES.map((s) => <SelectItem key={s} value={s}>{RESOURCE_STATUS_LABEL[s]}</SelectItem>)}
+            </SelectContent>
           </Select>
         </FormField>
         <FormField label="Tags (comma-separated)">
@@ -261,10 +387,19 @@ function ResourceForm({ lockedSiteId, lockedKind, onClose, onCreated }: { locked
 
         {formError && <p role="alert" className="col-span-2 rounded-md bg-destructive/10 px-3 py-2 text-[0.6875rem] text-destructive">{formError}</p>}
 
-        <DialogFooter className="col-span-2 mt-1">
-          <Button type="button" variant="outline" onClick={onClose} disabled={saving}>Cancel</Button>
-          <Button type="submit" disabled={saving}>{saving ? "Adding…" : lockedKind ? `Add ${RESOURCE_KIND_LABEL[lockedKind]}` : "Add Resource"}</Button>
-        </DialogFooter>
+        {confirmingDelete && resource ? (
+          <DialogFooter className="col-span-2 mt-1 rounded-md bg-destructive/10 px-3 py-2">
+            <p className="mr-auto text-[0.6875rem] text-destructive">Delete {resource.name}? It disappears from every list and its site&apos;s count.</p>
+            <Button type="button" variant="outline" onClick={() => setConfirmingDelete(false)} disabled={busy}>Keep</Button>
+            <Button type="button" variant="destructive" onClick={handleDelete} disabled={busy}>{deleteResource.isPending ? "Deleting…" : "Delete"}</Button>
+          </DialogFooter>
+        ) : (
+          <DialogFooter className="col-span-2 mt-1">
+            {editing && <Button type="button" variant="ghost" onClick={() => setConfirmingDelete(true)} disabled={busy} className="mr-auto text-destructive hover:bg-destructive/10 hover:text-destructive"><Trash2 size={16} />Delete</Button>}
+            <Button type="button" variant="outline" onClick={onClose} disabled={busy}>Cancel</Button>
+            <Button type="submit" disabled={busy}>{saving ? "Saving…" : editing ? "Save Changes" : lockedKind ? `Add ${RESOURCE_KIND_LABEL[lockedKind]}` : "Add Resource"}</Button>
+          </DialogFooter>
+        )}
       </form>
     </>
   );

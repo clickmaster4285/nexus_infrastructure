@@ -77,3 +77,20 @@ export async function createResource(input: CreateResourceInput): Promise<Resour
   const { data } = await api.post<Resource>("/api/resources", input);
   return data;
 }
+
+/**
+ * `PATCH /api/resources/:id` body: omitted fields keep their value. For `ip`,
+ * `publicIp` and `externalId` an empty string clears the value. `attributes`
+ * replaces the whole object. `status` can't be set back to `pending`.
+ */
+export type UpdateResourceInput = Partial<CreateResourceInput>;
+
+export async function updateResource(id: string, input: UpdateResourceInput): Promise<Resource> {
+  const { data } = await api.patch<Resource>(`/api/resources/${encodeURIComponent(id)}`, input);
+  return data;
+}
+
+/** Soft delete: the resource disappears from lists and its detail page 404s. */
+export async function deleteResource(id: string): Promise<void> {
+  await api.delete(`/api/resources/${encodeURIComponent(id)}`);
+}

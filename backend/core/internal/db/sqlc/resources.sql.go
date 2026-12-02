@@ -191,3 +191,108 @@ func (q *Queries) ListResources(ctx context.Context, arg ListResourcesParams) ([
 	}
 	return items, nil
 }
+
+const softDeleteResource = `-- name: SoftDeleteResource :execrows
+UPDATE resources SET deleted_at = now(), updated_at = now()
+WHERE id = $1 AND deleted_at IS NULL
+`
+
+// 0 rows affected → not found or already deleted (handler returns 404).
+func (q *Queries) SoftDeleteResource(ctx context.Context, id pgtype.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, softDeleteResource, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const updateResource = `-- name: UpdateResource :one
+UPDATE resources r SET
+    site_id     = COALESCE($1::uuid, r.site_id),
+    kind        = COALESCE($2::text, r.kind),
+    name        = COALESCE($3::text, r.name),
+    hostname    = COALESCE($4::text, r.hostname),
+    ip          = CASE WHEN $5::bool THEN $6::inet ELSE r.ip END,
+    public_ip   = CASE WHEN $7::bool THEN $8::inet ELSE r.public_ip END,
+    vendor      = COALESCE($9::text, r.vendor),
+    model       = COALESCE($10::text, r.model),
+    environment = COALESCE($11::text, r.environment),
+    tags        = COALESCE($12::text[], r.tags),
+    status      = COALESCE($13::text, r.status),
+    external_id = CASE WHEN $14::bool THEN $15::text ELSE r.external_id END,
+    attributes  = COALESCE($16::jsonb, r.attributes),
+    updated_at  = now()
+WHERE r.id = $17 AND r.deleted_at IS NULL
+  AND ($1::uuid IS NULL
+       OR EXISTS (SELECT 1 FROM sites s WHERE s.id = $1::uuid AND s.deleted_at IS NULL))
+RETURNING id, site_id, kind, name, hostname, ip, public_ip, vendor, model, environment, tags, status, source, external_id, attributes, last_seen_at, created_at, updated_at, deleted_at
+`
+
+type UpdateResourceParams struct {
+	SiteID        pgtype.UUID `json:"site_id"`
+	Kind          pgtype.Text `json:"kind"`
+	Name          pgtype.Text `json:"name"`
+	Hostname      pgtype.Text `json:"hostname"`
+	SetIp         bool        `json:"set_ip"`
+	Ip            *netip.Addr `json:"ip"`
+	SetPublicIp   bool        `json:"set_public_ip"`
+	PublicIp      *netip.Addr `json:"public_ip"`
+	Vendor        pgtype.Text `json:"vendor"`
+	Model         pgtype.Text `json:"model"`
+	Environment   pgtype.Text `json:"environment"`
+	Tags          []string    `json:"tags"`
+	Status        pgtype.Text `json:"status"`
+	SetExternalID bool        `json:"set_external_id"`
+	ExternalID    pgtype.Text `json:"external_id"`
+	Attributes    []byte      `json:"attributes"`
+	ID            pgtype.UUID `json:"id"`
+}
+
+// Partial update (PATCH). NULL param = keep the current value.
+// ip / public_ip / external_id are nullable columns, so they use an explicit
+// set_* flag: set_ip=true with ip=NULL clears it; set_ip=false keeps it.
+// A new site_id must be a live site, otherwise no row is updated (ErrNoRows).
+func (q *Queries) UpdateResource(ctx context.Context, arg UpdateResourceParams) (Resource, error) {
+	row := q.db.QueryRow(ctx, updateResource,
+		arg.SiteID,
+		arg.Kind,
+		arg.Name,
+		arg.Hostname,
+		arg.SetIp,
+		arg.Ip,
+		arg.SetPublicIp,
+		arg.PublicIp,
+		arg.Vendor,
+		arg.Model,
+		arg.Environment,
+		arg.Tags,
+		arg.Status,
+		arg.SetExternalID,
+		arg.ExternalID,
+		arg.Attributes,
+		arg.ID,
+	)
+	var i Resource
+	err := row.Scan(
+		&i.ID,
+		&i.SiteID,
+		&i.Kind,
+		&i.Name,
+		&i.Hostname,
+		&i.Ip,
+		&i.PublicIp,
+		&i.Vendor,
+		&i.Model,
+		&i.Environment,
+		&i.Tags,
+		&i.Status,
+		&i.Source,
+		&i.ExternalID,
+		&i.Attributes,
+		&i.LastSeenAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+	)
+	return i, err
+}

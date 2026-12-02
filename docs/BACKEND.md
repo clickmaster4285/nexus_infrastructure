@@ -221,7 +221,7 @@ Do **not** install everything up front.
 | 9. Auth middleware | `requireAuth` + `/api/protected` test | ✅ |
 | 10. **Step 1** | Axios + React Query + login UI + CORS | ✅ ([PHASE2.md](PHASE2.md)) |
 | 11. **Step 2a** | `sites` schema + seed + `/api/sites` CRUD | API ✅ · page ✅ · form ✅ · soft delete ✅ |
-| 11b. **Step 2b** | Resources schema + API (`site_id` FK) | schema ✅ · seed ✅ · `GET /api/resources[/:id]` ✅ · `POST /api/resources` ✅ · PATCH/DELETE next |
+| 11b. **Step 2b** | Resources schema + API (`site_id` FK) | schema ✅ · seed ✅ · `GET /api/resources[/:id]` ✅ · `POST/PATCH/DELETE /api/resources` ✅ |
 | 12. **Step 3** | All Servers / Details from API | after Step 2 |
 
 ---

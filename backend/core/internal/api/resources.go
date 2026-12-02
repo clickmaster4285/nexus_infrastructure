@@ -169,6 +169,31 @@ func parseOptionalIP(raw, field string) (*netip.Addr, string) {
 	return &addr, ""
 }
 
+// parseAttributes checks raw is a JSON object (the DB CHECK says the same) and
+// returns it re-encoded.
+func parseAttributes(raw json.RawMessage) ([]byte, string) {
+	attrs := map[string]any{}
+	if err := json.Unmarshal(raw, &attrs); err != nil || attrs == nil {
+		return nil, "attributes must be a JSON object"
+	}
+	out, _ := json.Marshal(attrs)
+	return out, ""
+}
+
+// cleanTags trims tags and drops empties and duplicates, keeping order.
+func cleanTags(in []string) []string {
+	tags := []string{}
+	seen := map[string]bool{}
+	for _, t := range in {
+		t = strings.TrimSpace(t)
+		if t != "" && !seen[t] {
+			seen[t] = true
+			tags = append(tags, t)
+		}
+	}
+	return tags
+}
+
 // toParams trims and validates the body. It returns a message for a 400 on bad input.
 func (b *createResourceBody) toParams() (sqlc.CreateResourceParams, string) {
 	var p sqlc.CreateResourceParams
@@ -204,25 +229,13 @@ func (b *createResourceBody) toParams() (sqlc.CreateResourceParams, string) {
 		return p, msg
 	}
 
-	// attributes must be a JSON object (the DB CHECK says the same).
-	attrs := map[string]any{}
+	attrJSON := []byte("{}")
 	if len(b.Attributes) > 0 && string(b.Attributes) != "null" {
-		if err := json.Unmarshal(b.Attributes, &attrs); err != nil {
-			return p, "attributes must be a JSON object"
+		if attrJSON, msg = parseAttributes(b.Attributes); msg != "" {
+			return p, msg
 		}
 	}
-	attrJSON, _ := json.Marshal(attrs)
-
-	// Trim tags, drop empties and duplicates, keep order.
-	tags := []string{}
-	seen := map[string]bool{}
-	for _, t := range b.Tags {
-		t = strings.TrimSpace(t)
-		if t != "" && !seen[t] {
-			seen[t] = true
-			tags = append(tags, t)
-		}
-	}
+	tags := cleanTags(b.Tags)
 
 	p.Kind = b.Kind
 	p.Name = b.Name
@@ -266,5 +279,169 @@ func handleCreateResource(pool *pgxpool.Pool) http.HandlerFunc {
 			return
 		}
 		writeJSON(w, http.StatusCreated, resourceToPublic(res))
+	}
+}
+
+// updateResourceBody is the PATCH payload. Every field is optional: nil = keep.
+// For ip, publicIp and externalId an empty string clears the value.
+// source and lastSeenAt are not editable.
+type updateResourceBody struct {
+	SiteID      *string         `json:"siteId"`
+	Kind        *string         `json:"kind"`
+	Name        *string         `json:"name"`
+	Hostname    *string         `json:"hostname"`
+	IP          *string         `json:"ip"`
+	PublicIP    *string         `json:"publicIp"`
+	Vendor      *string         `json:"vendor"`
+	Model       *string         `json:"model"`
+	Environment *string         `json:"environment"`
+	Tags        *[]string       `json:"tags"`
+	Status      *string         `json:"status"`
+	ExternalID  *string         `json:"externalId"`
+	Attributes  json.RawMessage `json:"attributes"`
+}
+
+func (b *updateResourceBody) toParams(id pgtype.UUID) (sqlc.UpdateResourceParams, string) {
+	p := sqlc.UpdateResourceParams{ID: id}
+	trimmed := func(v *string) *string {
+		if v == nil {
+			return nil
+		}
+		t := strings.TrimSpace(*v)
+		return &t
+	}
+	text := func(v *string) pgtype.Text {
+		if v == nil {
+			return pgtype.Text{}
+		}
+		return pgtype.Text{String: *v, Valid: true}
+	}
+	for _, f := range []**string{&b.SiteID, &b.Kind, &b.Name, &b.Hostname, &b.IP, &b.PublicIP, &b.Vendor, &b.Model, &b.Environment, &b.Status, &b.ExternalID} {
+		*f = trimmed(*f)
+	}
+
+	if b.SiteID != nil {
+		if err := p.SiteID.Scan(*b.SiteID); err != nil {
+			return p, "invalid siteId"
+		}
+	}
+	if b.Kind != nil {
+		k := strings.ToLower(*b.Kind)
+		if !resourceKinds[k] {
+			return p, "kind must be one of server, network, iot, storage, other"
+		}
+		p.Kind = text(&k)
+	}
+	if b.Name != nil {
+		if *b.Name == "" {
+			return p, "name must not be empty"
+		}
+		p.Name = text(b.Name)
+	}
+	if b.Status != nil {
+		st := strings.ToLower(*b.Status)
+		if st == "pending" {
+			return p, "a resource can't be set back to pending"
+		}
+		if !manualResourceStatuses[st] {
+			return p, "status must be one of online, degraded, offline, maintenance"
+		}
+		p.Status = text(&st)
+	}
+	var msg string
+	if b.IP != nil {
+		p.SetIp = true
+		if p.Ip, msg = parseOptionalIP(*b.IP, "ip"); msg != "" {
+			return p, msg
+		}
+	}
+	if b.PublicIP != nil {
+		p.SetPublicIp = true
+		if p.PublicIp, msg = parseOptionalIP(*b.PublicIP, "publicIp"); msg != "" {
+			return p, msg
+		}
+	}
+	if b.ExternalID != nil {
+		p.SetExternalID = true
+		if *b.ExternalID != "" {
+			p.ExternalID = text(b.ExternalID)
+		}
+	}
+	if len(b.Attributes) > 0 && string(b.Attributes) != "null" {
+		if p.Attributes, msg = parseAttributes(b.Attributes); msg != "" {
+			return p, msg
+		}
+	}
+	if b.Tags != nil {
+		p.Tags = cleanTags(*b.Tags)
+	}
+	p.Hostname = text(b.Hostname)
+	p.Vendor = text(b.Vendor)
+	p.Model = text(b.Model)
+	p.Environment = text(b.Environment)
+	return p, ""
+}
+
+// PATCH /api/resources/{id} — partial update. 200 with the updated resource.
+func handleUpdateResource(pool *pgxpool.Pool) http.HandlerFunc {
+	q := sqlc.New(pool)
+	return func(w http.ResponseWriter, r *http.Request) {
+		var id pgtype.UUID
+		if err := id.Scan(chi.URLParam(r, "id")); err != nil {
+			http.Error(w, "invalid resource id", http.StatusBadRequest)
+			return
+		}
+		var body updateResourceBody
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, "invalid JSON body", http.StatusBadRequest)
+			return
+		}
+		params, msg := body.toParams(id)
+		if msg != "" {
+			http.Error(w, msg, http.StatusBadRequest)
+			return
+		}
+		res, err := q.UpdateResource(r.Context(), params)
+		if err != nil {
+			switch {
+			case errors.Is(err, pgx.ErrNoRows):
+				// Either the resource is gone, or the new site isn't live.
+				if params.SiteID.Valid {
+					if _, getErr := q.GetResource(r.Context(), id); getErr == nil {
+						http.Error(w, "site not found", http.StatusBadRequest)
+						return
+					}
+				}
+				http.Error(w, "resource not found", http.StatusNotFound)
+			case isUniqueViolation(err):
+				http.Error(w, "a resource with this externalId already exists", http.StatusConflict)
+			default:
+				http.Error(w, "could not update resource", http.StatusInternalServerError)
+			}
+			return
+		}
+		writeJSON(w, http.StatusOK, resourceToPublic(res))
+	}
+}
+
+// DELETE /api/resources/{id} — soft delete. 204, or 404 if missing / already deleted.
+func handleDeleteResource(pool *pgxpool.Pool) http.HandlerFunc {
+	q := sqlc.New(pool)
+	return func(w http.ResponseWriter, r *http.Request) {
+		var id pgtype.UUID
+		if err := id.Scan(chi.URLParam(r, "id")); err != nil {
+			http.Error(w, "invalid resource id", http.StatusBadRequest)
+			return
+		}
+		n, err := q.SoftDeleteResource(r.Context(), id)
+		if err != nil {
+			http.Error(w, "could not delete resource", http.StatusInternalServerError)
+			return
+		}
+		if n == 0 {
+			http.Error(w, "resource not found", http.StatusNotFound)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 	}
 }

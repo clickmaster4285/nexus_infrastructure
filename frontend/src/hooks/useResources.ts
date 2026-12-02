@@ -3,10 +3,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   createResource,
+  deleteResource,
   getResource,
   listResources,
+  updateResource,
   type CreateResourceInput,
   type ResourceFilters,
+  type UpdateResourceInput,
 } from "@/lib/resources-api";
 
 export const resourceKeys = {
@@ -39,6 +42,28 @@ export function useCreateResource() {
     onSuccess: (resource) => {
       queryClient.setQueryData(resourceKeys.detail(resource.id), resource);
       // Every filtered list (site, kind, all) may include the new row.
+      void queryClient.invalidateQueries({ queryKey: [...resourceKeys.all, "list"] });
+    },
+  });
+}
+
+export function useUpdateResource() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, input }: { id: string; input: UpdateResourceInput }) => updateResource(id, input),
+    onSuccess: (resource) => {
+      queryClient.setQueryData(resourceKeys.detail(resource.id), resource);
+      void queryClient.invalidateQueries({ queryKey: [...resourceKeys.all, "list"] });
+    },
+  });
+}
+
+export function useDeleteResource() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => deleteResource(id),
+    onSuccess: (_data, id) => {
+      queryClient.removeQueries({ queryKey: resourceKeys.detail(id) });
       void queryClient.invalidateQueries({ queryKey: [...resourceKeys.all, "list"] });
     },
   });
