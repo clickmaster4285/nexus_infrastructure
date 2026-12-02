@@ -5,8 +5,32 @@
 package sqlc
 
 import (
+	"net/netip"
+
 	"github.com/jackc/pgx/v5/pgtype"
 )
+
+type Resource struct {
+	ID          pgtype.UUID        `json:"id"`
+	SiteID      pgtype.UUID        `json:"site_id"`
+	Kind        string             `json:"kind"`
+	Name        string             `json:"name"`
+	Hostname    string             `json:"hostname"`
+	Ip          *netip.Addr        `json:"ip"`
+	PublicIp    *netip.Addr        `json:"public_ip"`
+	Vendor      string             `json:"vendor"`
+	Model       string             `json:"model"`
+	Environment string             `json:"environment"`
+	Tags        []string           `json:"tags"`
+	Status      string             `json:"status"`
+	Source      string             `json:"source"`
+	ExternalID  pgtype.Text        `json:"external_id"`
+	Attributes  []byte             `json:"attributes"`
+	LastSeenAt  pgtype.Timestamptz `json:"last_seen_at"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
+	DeletedAt   pgtype.Timestamptz `json:"deleted_at"`
+}
 
 type Session struct {
 	ID        pgtype.UUID        `json:"id"`

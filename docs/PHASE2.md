@@ -148,11 +148,22 @@ Configure and manage **sites** first. Then attach servers / devices / IoT to a s
 
 | # | Work |
 |---|---|
-| A | goose `resources` with `site_id` FK + `kind` (`server` \| `network` \| `iot` \| …) |
-| B | sqlc list/get (filter by `site_id`, `kind`) |
+| A | goose `resources` with `site_id` FK + `kind` (`server` \| `network` \| `iot` \| …), `source`, `external_id`, `attributes` — see decisions below |
+| B | sqlc list/get (filter by `site_id`, `kind`); site delete → 409 if it has live resources |
 | C | `GET /api/resources?site_id=&kind=` + `GET /api/resources/:id` |
 | D | Seed servers under sites |
 | E | All Servers / device pages read API; site detail shows its resources |
+
+**Decisions (2b, 2026-12-02):**
+- **One `resources` table for every kind** (`server | network | iot | storage | other`). Alerts, incidents, backups, maintenance, tags, map and search all point at "a resource". Servers / Network Devices / IoT pages are filtered views (`?kind=`), not separate tables.
+- **Common columns + `attributes JSONB`** for kind-specific fields (server: `os`, `provider`, `role`; network: `deviceType`, …). Promote a key to a real column only when we need to filter/index on it.
+- **How resources get in** (`source` column): `manual` (form, now) · `agent` (host agent, Phase 3: the server's own hardware/OS/metrics) · `discovery` (site collector: same agent in collector mode on one server per site, scans the site via ping/SNMP/LLDP; Python adapters) · `cloud` (provider API).
+- **Discovered items start as `status = pending`** and a person approves them, so laptops/phones found by a scan never enter the inventory.
+- **`external_id`** = stable identity independent of how a thing was found, used to de-duplicate (agent + scan finding the same box). Prefixed: `serial:…`, `mac:…`, `aws:i-…`. Unique among live rows; NULL for manual entries without one.
+- **`last_seen_at`**: last report from an agent/collector; NULL for manual-only resources.
+- **CPU / memory / disk / latency / uptime are not columns**: they are metrics (Phase 3, Timescale). Pages show "—" until then.
+- **Soft delete** like sites (`deleted_at`). **A site with live resources cannot be deleted** → `DELETE /api/sites/:id` returns 409.
+- **Agents push outward only** (HTTPS, per-agent token); we never connect into a customer network.
 
 ### Out of scope for Step 2
 
