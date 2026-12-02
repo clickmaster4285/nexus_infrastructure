@@ -5,8 +5,9 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import axios from "axios";
-import { Pencil, Plus, RefreshCw, Search } from "lucide-react";
+import { Download, Pencil, Plus, RefreshCw, Search } from "lucide-react";
 
+import { InstallAgentDialog } from "@/components/agents/install-agent-dialog";
 import { SiteFormDialog } from "@/components/infrastructure/site-form-dialog";
 import { PanelMessage, SiteStatusBadge, siteLocation } from "@/components/infrastructure/site-ui";
 import { PageHeader } from "@/components/layout/page-header";
@@ -52,6 +53,7 @@ export function SiteDetailDashboard({ siteId }: { siteId: string }) {
   const [search, setSearch] = useState("");
   const [formOpen, setFormOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
+  const [installOpen, setInstallOpen] = useState(false);
 
   const kindCounts = useMemo(() => countResourcesBy(resources, "kind"), [resources]);
   const statusCounts = useMemo(() => countResourcesBy(resources, "status"), [resources]);
@@ -116,6 +118,7 @@ export function SiteDetailDashboard({ siteId }: { siteId: string }) {
         showRefresh={false}
         actions={<>
           <Button onClick={() => setAddOpen(true)}><Plus size={16} />Add Resource</Button>
+          <Button variant="outline" onClick={() => setInstallOpen(true)}><Download size={16} />Install Agent</Button>
           <Button variant="outline" onClick={() => setFormOpen(true)}><Pencil size={16} />Edit Site</Button>
           <Button variant="outline" onClick={refresh} disabled={refreshing} aria-label="Refresh site"><RefreshCw size={16} className={refreshing ? "animate-spin" : undefined} /></Button>
         </>}
@@ -169,6 +172,7 @@ export function SiteDetailDashboard({ siteId }: { siteId: string }) {
       </Panel>
 
       <ResourceFormDialog open={addOpen} onOpenChange={setAddOpen} siteId={site.id} />
+      <InstallAgentDialog open={installOpen} onOpenChange={setInstallOpen} siteId={site.id} />
 
       <SiteFormDialog
         open={formOpen}

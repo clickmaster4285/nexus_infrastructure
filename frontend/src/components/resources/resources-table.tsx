@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
 import Link from "next/link";
 import { Box, Cpu, HardDrive, Network, Server, type LucideIcon } from "lucide-react";
 
+import { AgentOfflineBadge } from "@/components/resources/agent-panel";
+import { useNow } from "@/hooks/useNow";
 import type { Resource, ResourceKind, ResourceStatus } from "@/lib/resources-api";
 import type { Site } from "@/lib/sites-api";
 import {
@@ -51,8 +52,8 @@ interface ResourcesTableProps {
  * CPU / memory / uptime are metrics and arrive in Phase 3.
  */
 export function ResourcesTable({ resources, showKind = false, sitesById, detailLabel = "Details" }: ResourcesTableProps) {
-  // Read the clock once per mount so "last seen" labels are stable while rendering.
-  const [now] = useState(() => Date.now());
+  // Ticks so "last seen" labels and the agent-offline badge stay current.
+  const now = useNow(15_000);
   const headings = ["Name / Hostname", showKind && "Kind", sitesById && "Site", "IP Address", "Vendor / Model", detailLabel, "Environment", "Status", "Source / Last Seen"].filter(Boolean) as string[];
 
   return (
@@ -98,7 +99,7 @@ export function ResourcesTable({ resources, showKind = false, sitesById, detailL
                 <td className="whitespace-nowrap px-2 text-muted-foreground">{vendorModel || "—"}</td>
                 <td className="whitespace-nowrap px-2 text-muted-foreground">{resourceDetail(resource) || "—"}</td>
                 <td className="whitespace-nowrap px-2 text-muted-foreground">{resource.environment || "—"}</td>
-                <td className="px-2"><ResourceStatusBadge status={resource.status} /></td>
+                <td className="px-2"><span className="inline-flex flex-wrap items-center gap-1"><ResourceStatusBadge status={resource.status} /><AgentOfflineBadge resource={resource} now={now} /></span></td>
                 <td className="whitespace-nowrap px-2 text-muted-foreground">
                   <span className="text-foreground">{RESOURCE_SOURCE_LABEL[resource.source]}</span>
                   <div className="text-[0.6875rem]">{lastSeenLabel(resource.lastSeenAt, now)}</div>

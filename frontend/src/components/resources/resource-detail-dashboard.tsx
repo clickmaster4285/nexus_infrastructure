@@ -4,15 +4,20 @@ import { useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import axios from "axios";
-import { Activity, CheckCircle2, Pencil, RefreshCw } from "lucide-react";
+import { CheckCircle2, Download, Pencil, RefreshCw } from "lucide-react";
 
+import { InstallAgentDialog } from "@/components/agents/install-agent-dialog";
 import { PanelMessage } from "@/components/infrastructure/site-ui";
 import { PageHeader } from "@/components/layout/page-header";
+import { AgentOfflineBadge, AgentPanel } from "@/components/resources/agent-panel";
 import { ResourceFormDialog } from "@/components/resources/resource-form-dialog";
+import { ResourceMonitoring } from "@/components/resources/resource-monitoring";
 import { RESOURCE_KIND_ICON, ResourceStatusBadge } from "@/components/resources/resources-table";
 import { CountryFlag } from "@/components/shared/country-flag";
 import { Panel } from "@/components/shared/panel";
 import { Button } from "@/components/ui/button";
+import { useResourceAgent } from "@/hooks/useAgents";
+import { useNow } from "@/hooks/useNow";
 import { useResource, useResources, useUpdateResource } from "@/hooks/useResources";
 import { useSite } from "@/hooks/useSites";
 import { getApiErrorMessage } from "@/lib/api";
@@ -57,13 +62,16 @@ export function ResourceDetailDashboard({ resourceId }: { resourceId: string }) 
   const siteQuery = useSite(resource?.siteId);
   const siblingsQuery = useResources({ siteId: resource?.siteId }, { enabled: Boolean(resource) });
   const site = siteQuery.data;
-  // Read the clock once per mount so "last seen" stays stable while rendering.
-  const [now] = useState(() => Date.now());
+  const now = useNow(15_000);
   const router = useRouter();
   const [editOpen, setEditOpen] = useState(false);
+  const [installOpen, setInstallOpen] = useState(false);
   const [notice, setNotice] = useState("");
   const approve = useUpdateResource();
   const showNotice = (message: string) => { setNotice(message); window.setTimeout(() => setNotice(""), 2600); };
+
+  const agentQuery = useResourceAgent(resourceId, { enabled: resource?.source === "agent" });
+  const canInstallAgent = resource?.kind === "server" && (resource.source === "manual" || agentQuery.data === null);
 
   const siblings = useMemo(
     () => (resource ? (siblingsQuery.data ?? []).filter((other) => other.id !== resource.id && other.siteId === resource.siteId) : []),
@@ -113,7 +121,7 @@ export function ResourceDetailDashboard({ resourceId }: { resourceId: string }) 
         title={resource.name}
         subtitle={[kindLabel, resource.hostname, site ? `${site.code} ${site.city}`.trim() : ""].filter(Boolean).join(" · ")}
         icon={<KindIcon size={22} aria-hidden="true" />}
-        statusBadge={<ResourceStatusBadge status={resource.status} />}
+        statusBadge={<span className="inline-flex flex-wrap items-center gap-1.5"><ResourceStatusBadge status={resource.status} /><AgentOfflineBadge resource={resource} now={now} /></span>}
         showRefresh={false}
         actions={<>
           {resource.status === "pending" && (
@@ -125,6 +133,7 @@ export function ResourceDetailDashboard({ resourceId }: { resourceId: string }) 
               disabled={approve.isPending}
             ><CheckCircle2 size={16} />{approve.isPending ? "Approving…" : "Approve"}</Button>
           )}
+          {canInstallAgent && <Button variant="outline" onClick={() => setInstallOpen(true)}><Download size={16} />Install Agent</Button>}
           <Button variant="outline" onClick={() => setEditOpen(true)}><Pencil size={16} />Edit</Button>
           <Button variant="outline" onClick={refresh} disabled={refreshing} aria-label="Refresh resource"><RefreshCw size={16} className={refreshing ? "animate-spin" : undefined} /></Button>
         </>}
@@ -167,18 +176,10 @@ export function ResourceDetailDashboard({ resourceId }: { resourceId: string }) 
         </div>
       </section>
 
+      <ResourceMonitoring resource={resource} />
+
       <section className="grid items-start gap-3 xl:grid-cols-[1.2fr_1fr]">
-        <Panel title="Monitoring" className="min-w-0 p-4">
-          <div className="flex items-start gap-3 py-2 text-[0.75rem] text-muted-foreground">
-            <Activity size={18} className="mt-0.5 shrink-0 text-primary" aria-hidden="true" />
-            <p>
-              {resource.kind === "server"
-                ? "CPU, memory, disk, network and uptime charts appear here once the monitoring agent is installed on this server (Phase 3)."
-                : "Latency, uptime and interface health appear here once the site collector polls this device (Phase 3)."}
-              {resource.lastSeenAt && ` Last report ${lastSeenLabel(resource.lastSeenAt, now)}.`}
-            </p>
-          </div>
-        </Panel>
+        <AgentPanel resource={resource} onInstall={() => setInstallOpen(true)} />
 
         <Panel title={site ? `Also at ${site.code}` : "Also at this site"} className="min-w-0 p-4">
           {siblingsQuery.isPending
@@ -204,6 +205,8 @@ export function ResourceDetailDashboard({ resourceId }: { resourceId: string }) 
               )}
         </Panel>
       </section>
+
+      {resource.kind === "server" && <InstallAgentDialog open={installOpen} onOpenChange={setInstallOpen} siteId={resource.siteId} attachResourceId={resource.id} />}
 
       <ResourceFormDialog
         open={editOpen}

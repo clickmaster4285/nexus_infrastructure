@@ -24,6 +24,8 @@ export function useResources(filters: ResourceFilters = {}, options: { enabled?:
     queryKey: resourceKeys.list(filters),
     queryFn: () => listResources(filters),
     enabled: options.enabled ?? true,
+    // Agent reports move lastSeenAt; poll only when an agent-sourced row is present.
+    refetchInterval: (query) => ((query.state.data ?? []).some((r) => r.source === "agent") ? 15_000 : false),
   });
 }
 
@@ -32,6 +34,7 @@ export function useResource(id: string | null | undefined) {
     queryKey: resourceKeys.detail(id ?? ""),
     queryFn: () => getResource(id as string),
     enabled: Boolean(id),
+    refetchInterval: (query) => (query.state.data?.source === "agent" ? 15_000 : false),
   });
 }
 
