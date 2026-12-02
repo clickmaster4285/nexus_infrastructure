@@ -199,6 +199,8 @@ SELECT * FROM users;
 
 Seeing many `_timescaledb_*` schemas is **normal** — the image is `timescale/timescaledb`, so Timescale extensions are installed even before we create hypertables.
 
+Since Phase 3a (2026-12-02) the `timescaledb` extension is **enabled** in the Nexus database (goose migration). Check: `SELECT extversion FROM pg_extension WHERE extname='timescaledb';` → `2.32.1`. Background jobs (roll-ups, retention): `SELECT hypertable_name, proc_name, config FROM timescaledb_information.jobs;`
+
 ---
 
 ## Portainer vs pgAdmin

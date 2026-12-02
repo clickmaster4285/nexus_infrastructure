@@ -1,6 +1,6 @@
 # Backend guide
 
-_Last updated: 2026-11-30_
+_Last updated: 2026-12-02_
 
 How the Nexus backend is structured, what each tool is for, and when to install things.
 Written for people who know MERN (Express + React) and are learning the Go stack.
@@ -14,12 +14,12 @@ Local Docker / ports / pgAdmin: [LOCAL_INFRA.md](LOCAL_INFRA.md).
 
 | Piece | Status |
 |---|---|
-| `frontend/` | Next.js app on mock data |
-| `backend/core` | Scaffolded: chi, `/health`, pgx + `.env`, goose, sqlc.yaml |
-| Docker Compose | `nexus-db` Timescale on host port **5433** |
-| Migrations | `users` table applied (`20261130060728_create_users.sql`) |
-| Auth / orgs CRUD | Not started (practice orgs CRUD removed on purpose) |
-| Next | sqlc queries for users → then login/session |
+| `frontend/` | Next.js app; login, sites, resources and agent/metrics pages on the API, the rest on mock data |
+| `backend/core` | Go API: auth + sessions, sites, resources, agent enroll/ingest, enrollment tokens, metrics query |
+| `backend/agent` | **Separate Go module**: `nexus-agent` host agent (gopsutil, systemd). See [PHASE3.md](PHASE3.md) |
+| Docker Compose | `nexus-db` Timescale on host port **5433**; `timescaledb` extension **enabled** (2026-12-02) |
+| Migrations | users, sessions, sites (+ soft delete), resources (+ seed), `metric_points` hypertable + 1m/1h aggregates, enrollment_tokens, agents |
+| Next | Phase 3a-G (agent on the spare Linux PC), then 3b alert rules — see [PLAN.md](../PLAN.md) |
 
 We install tools and libraries **one step at a time**, only when the current task needs them.
 Do **not** delete project files without asking the human first — list what to remove; they delete.
@@ -74,6 +74,9 @@ NexusInfra/
 │   │   ├── migrations/            # goose SQL files (later)
 │   │   ├── go.mod                 # ≈ package.json
 │   │   └── go.sum                 # locked checksums (like package-lock)
+│   ├── agent/                     # nexus-agent host agent (own go.mod; Phase 3a)
+│   │   ├── cmd/nexus-agent/       # CLI: enroll · run · install-service · version
+│   │   └── internal/              # collect · buffer · client · runner · service · config · wire
 │   └── adapters/                  # Python device services (Phase 4+)
 │       └── <name>/                # one small service per adapter
 ├── proto/                         # gRPC contracts Go ↔ Python (later)
@@ -183,6 +186,7 @@ PostgreSQL extension for **time-series** data (metrics, heartbeats, latency over
 - Same SQL/joins/tools as Postgres
 - Adds hypertables, retention, continuous aggregates
 - Nexus plan: **one database** for app tables (users, devices, incidents) **and** metrics
+- **In use since Phase 3a:** `metric_points` hypertable (1-day chunks, raw kept 7 d), continuous aggregates `metric_points_1m` (90 d) and `metric_points_1h` (365 d). Enabled by migration `20261203090000_timescale_metrics.sql`; the aggregate migration needs `-- +goose NO TRANSACTION`. Details: [PHASE3.md](PHASE3.md#turning-on-timescaledb)
 
 ---
 
@@ -222,7 +226,8 @@ Do **not** install everything up front.
 | 10. **Step 1** | Axios + React Query + login UI + CORS | ✅ ([PHASE2.md](PHASE2.md)) |
 | 11. **Step 2a** | `sites` schema + seed + `/api/sites` CRUD | API ✅ · page ✅ · form ✅ · soft delete ✅ |
 | 11b. **Step 2b** | Resources schema + API (`site_id` FK) | schema ✅ · seed ✅ · `GET /api/resources[/:id]` ✅ · `POST/PATCH/DELETE /api/resources` ✅ |
-| 12. **Step 3** | All Servers / Details from API | after Step 2 |
+| 12. **Step 3** | All Servers / Network Devices / resource detail from API | ✅ |
+| 13. **Phase 3a** | TimescaleDB metrics + agent API + `backend/agent` (**gopsutil v4**, **yaml.v3**) | A–F ✅ · G (spare PC) next — [PHASE3.md](PHASE3.md) |
 
 ---
 

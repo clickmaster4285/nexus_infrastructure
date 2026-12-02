@@ -1,10 +1,10 @@
 # PLAN
 
-_Last updated: 2026-11-27_
+_Last updated: 2026-12-02_
 
 ## Where we are
 
-A complete-looking monitoring **UI prototype** (64 routes) runs entirely on mock data in `frontend/`. `backend/` is empty. Details: [docs/STATUS.md](docs/STATUS.md).
+The UI prototype (64 routes) still runs mostly on mock data, but login, Server Sites, Site Detail, All Servers, Network Devices and resource detail now use the Go API (`backend/core`), and a real host agent (`backend/agent`) reports live metrics into TimescaleDB. Details: [docs/STATUS.md](docs/STATUS.md) · Phase 2: [docs/PHASE2.md](docs/PHASE2.md) · Phase 3a: [docs/PHASE3.md](docs/PHASE3.md).
 
 ## Goal
 
@@ -87,9 +87,9 @@ Ordered plan (auth first, then resources): **[docs/PHASE2.md](docs/PHASE2.md)**.
 
 - [x] Scaffold `backend/core` (Go module), `.env.example`, Docker Compose with Postgres/TimescaleDB (NATS later)
 - [x] Auth API: register/login/logout/me, bcrypt, session cookie, `requireAuth`
-- [ ] **Step 1:** Connect existing login UI to auth API + `proxy.ts` / CORS (identity working in the browser)
-- [ ] **Step 2:** `resources` schema + `GET /api/resources`, `/api/resources/:id` + seed
-- [ ] **Step 3:** All Servers + Server Details fetch from API (other pages may stay on mocks)
+- [x] **Step 1:** Connect existing login UI to auth API + `proxy.ts` / CORS (identity working in the browser)
+- [x] **Step 2:** sites (2a) and `resources` (2b) schema + seed + full CRUD API (`/api/sites`, `/api/resources`, soft delete, approve)
+- [x] **Step 3:** All Servers, Network Devices, Site Detail and resource detail (`/infrastructure/resources/:id`) fetch from the API (other pages still on mocks; old mock Server Details route kept)
 - [ ] Database schema continued: organizations, roles, audit_events (as needed)
 - [ ] Typed API client in `frontend/src/lib/api.ts` with a standard error envelope
 - [ ] OpenAPI spec; generate TS types (can follow Step 3)
@@ -100,9 +100,16 @@ Ordered plan (auth first, then resources): **[docs/PHASE2.md](docs/PHASE2.md)**.
 
 ## Phase 3 – First vertical slice: server → metrics → alert → incident
 
-- [ ] `GET /api/resources`, `/api/resources/:id`
-- [ ] Metrics ingest `POST /api/ingest/metrics` + query `GET /api/resources/:id/metrics?from&to&step`
-- [ ] Minimal host agent (or a script pushing metrics) to produce real data
+**Step 3a – host agent + metrics:** [docs/PHASE3.md](docs/PHASE3.md) (built 2026-12-02; spare-PC rollout left)
+
+- [x] `GET /api/resources`, `/api/resources/:id`
+- [x] TimescaleDB on: `metric_points` hypertable + 1m/1h roll-ups + retention
+- [x] Agent API `/agent/v1/enroll`, `/metrics`, `/inventory` (per-agent keys) + query `GET /api/resources/:id/metrics?names&from&to` and `/metrics/latest`
+- [x] Host agent `nexus-agent` (Go, `backend/agent`) + Install Agent dialog + charts + "Agent offline" badge
+- [ ] Step 3a-G: install on the spare Linux PC and run the "Done when" checks
+
+**Step 3b onwards:**
+
 - [ ] Alert rules CRUD + an evaluator worker (threshold rules, dedupe, state changes)
 - [ ] Alerts API (list, acknowledge, resolve, assign, silence) – swap `useAlerts` / `useAlertRules`
 - [ ] Incidents API – swap `useIncidents`; create an incident from an alert
@@ -123,6 +130,6 @@ OpenTelemetry traces/APM · dependency graph and root-cause analysis · anomaly 
 
 ## Next action
 
-**Next:** Step 2b — resources (servers / devices / IoT) linked via `site_id` (table in [docs/PHASE2.md](docs/PHASE2.md)). Step 2a (sites: schema, seed, API, page, add/edit, soft delete) is done.
+**Next:** Phase 3 **Step 3a-G** — install `nexus-agent` on the spare Linux PC and tick the "Done when" list ([docs/PHASE3.md](docs/PHASE3.md), section "Install the agent on a Linux host"). Then **Step 3b**: alert rules + evaluator ("a real host reporting high CPU fires an alert").
 
-Details: [docs/PHASE2.md](docs/PHASE2.md) · [docs/BACKEND.md](docs/BACKEND.md) · [docs/LOCAL_INFRA.md](docs/LOCAL_INFRA.md).
+Details: [docs/PHASE3.md](docs/PHASE3.md) · [docs/PHASE2.md](docs/PHASE2.md) · [docs/BACKEND.md](docs/BACKEND.md) · [docs/LOCAL_INFRA.md](docs/LOCAL_INFRA.md).

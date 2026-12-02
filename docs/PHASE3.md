@@ -1,6 +1,8 @@
 # Phase 3 — Step 3a: host agent + metrics
 
-_Last updated: 2026-12-02 · Status: design (not started)_
+_Last updated: 2026-12-02 · Status: **built and verified on the dev PC** (Steps A–F ✅) · Step G (spare Linux PC) next_
+
+> **Coming back later?** Read [How it works](#how-it-works-map-for-later) and [Progress / to-do](#progress--to-do) at the bottom first. Implementation plan: [superpowers/plans/2026-12-02-phase3-agent-metrics.md](superpowers/plans/2026-12-02-phase3-agent-metrics.md).
 
 Roadmap parent: [PLAN.md](../PLAN.md) (Phase 3 list). Previous step: [PHASE2.md](PHASE2.md) (sites + resources). Local Docker / ports: [LOCAL_INFRA.md](LOCAL_INFRA.md). Go layout: [BACKEND.md](BACKEND.md).
 
@@ -224,27 +226,29 @@ Rules: body ≤ 1 MB; ≤ 5000 values per request; reject points > 5 min in the 
 
 ## Steps (each small enough to verify on its own)
 
-| # | Work | Verify |
-|---|---|---|
-| A | Migration: `CREATE EXTENSION timescaledb`; `metric_points` hypertable + index; continuous aggregates (`NO TRANSACTION`); retention (+ optional compression) | User runs goose; `\dx` shows timescaledb; insert/select in a rolled-back tx |
-| B | Migration: `enrollment_tokens`, `agents`; sqlc queries | Rolled-back tx tests |
-| C | Agent API: `/agent/v1/enroll`, `/metrics`, `/inventory` + `requireAgent` middleware | Scratch tests via overlay; curl against API on `:5099` |
-| D | Admin API: tokens create/list/revoke; agent info/revoke; metrics query + latest | Scratch tests; curl |
-| E | `backend/agent`: collect, enroll, run loop, buffer, install-service | Run on the dev PC against `:5099`; data appears in `metric_points` |
-| F | Frontend: Install Agent dialog; resource detail charts + agent panel; offline badge | Browser against `:5099` / restarted `:5000` |
-| G | Deploy to the spare Linux PC (scp + enroll + systemd); end-to-end check | See "Done when" |
-| (opt) | All Servers: CPU / memory columns from `/metrics/latest` | Browser |
+| # | Work | Verify | Status |
+|---|---|---|---|
+| A | Migration: `CREATE EXTENSION timescaledb`; `metric_points` hypertable + index; continuous aggregates (`NO TRANSACTION`); retention | User runs goose; `\dx` shows timescaledb; insert/select in a rolled-back tx | ✅ 2026-12-02 |
+| B | Migration: `enrollment_tokens`, `agents`; sqlc queries | Rolled-back tx tests | ✅ 2026-12-02 |
+| C | Agent API: `/agent/v1/enroll`, `/metrics`, `/inventory` + `requireAgent` middleware | Scratch tests via overlay; curl against API on `:5099` | ✅ 2026-12-02 |
+| D | Admin API: tokens create/list/revoke; agent info/revoke; metrics query + latest | Scratch tests; curl | ✅ 2026-12-02 |
+| E | `backend/agent`: collect, enroll, run loop, buffer, install-service | Run on the dev PC against `:5099`; data appears in `metric_points` | ✅ 2026-12-02 (install-service not run on the dev PC) |
+| F | Frontend: Install Agent dialog; resource detail charts + agent panel; offline badge | Browser against restarted `:5000` | ✅ 2026-12-02 |
+| G | Deploy to the spare Linux PC (scp + enroll + systemd); end-to-end check | See "Done when" | ⬜ next |
+| (opt) | All Servers: CPU / memory columns from `/metrics/latest` | Browser | ⬜ optional |
 
 ## Done when
 
-1. On the spare PC, `sudo nexus-agent enroll …` + `install-service` → the PC appears in the chosen site as **Pending approval** with correct hostname, OS, CPU, RAM and IP.
-2. **Approve** → the detail page shows CPU/memory/disk/network charts that move within ~15 s of load on the PC (`stress`/`yes > /dev/null`).
-3. Stop the agent (`systemctl stop nexus-agent`) → "Agent offline" within ~1 min; start it → back online.
-4. Stop the API for 2–3 minutes, restart it → the gap fills in from the agent's buffer.
-5. Revoke the agent's key → the agent logs 401 and stops sending; re-enroll → same resource, history kept.
-6. Reinstall/re-enroll the same PC → **no duplicate** resource.
-7. Add a server by hand, then install the agent with "Attach to existing server" → the same entry becomes agent-managed (no second entry), name/tags kept.
-8. After the retention windows, old raw data is gone (check with `timescaledb_information.jobs`).
+Ticked = already proven on the **dev PC** (agent run by hand against `:5000`, 2026-12-02). All eight still need to be re-checked on the **spare PC** with systemd in Step G.
+
+- [ ] 1. On the spare PC, `sudo nexus-agent enroll …` + `install-service` → the PC appears in the chosen site as **Pending approval** with correct hostname, OS, CPU, RAM and IP. _(dev PC: ✅ pending, hostname/IP/OS/kernel/CPU/RAM correct; install-service not yet run anywhere)_
+- [ ] 2. **Approve** → the detail page shows CPU/memory/disk/network charts that move within ~15 s of load on the PC (`stress`/`yes > /dev/null`). _(dev PC: ✅ charts drawing live data)_
+- [ ] 3. Stop the agent (`systemctl stop nexus-agent`) → "Agent offline" within ~1 min; start it → back online. _(dev PC: ✅ badge after 56 s)_
+- [ ] 4. Stop the API for 2–3 minutes, restart it → the gap fills in from the agent's buffer. _(unit-tested only)_
+- [ ] 5. Revoke the agent's key → the agent logs 401 and stops sending; re-enroll → same resource, history kept. _(dev PC: ✅ 401 logged, re-enroll kept the resource and all 204 points; running agent picked up the new key by itself)_
+- [ ] 6. Reinstall/re-enroll the same PC → **no duplicate** resource. _(dev PC: ✅)_
+- [ ] 7. Add a server by hand, then install the agent with "Attach to existing server" → the same entry becomes agent-managed (no second entry), name/tags kept. _(API-tested only)_
+- [ ] 8. After the retention windows, old raw data is gone (check with `timescaledb_information.jobs`). _(policies exist: 7 d / 90 d / 365 d)_
 
 ## Left to the builder
 
@@ -255,3 +259,76 @@ Rules: body ≤ 1 MB; ≤ 5000 values per request; reject points > 5 min in the 
 - Buffer data structure, backoff jitter.
 - Key-file ownership when `enroll` runs before `install-service` creates the `nexus-agent` user (e.g. install-service chowns, or enroll creates the user).
 - Cleaning up the test resource created when the dev PC enrolls against `:5099` (shared DB).
+
+---
+
+## How it works (map for later)
+
+**One sentence:** a small Go program (`nexus-agent`) on each Linux host swaps a one-time enrollment token for its own key, then every 15 s posts metrics to the Go API, which stores them in a TimescaleDB table that the resource detail page charts.
+
+```
+Site Detail → Install Agent ──POST /api/sites/:id/enrollment-tokens──► token (shown once, stored hashed)
+host: nexus-agent enroll --token … ──POST /agent/v1/enroll──► agent key (stored hashed) + pending server
+host: nexus-agent run (systemd) ──every 15 s POST /agent/v1/metrics (Bearer key)──► metric_points
+                              └──hourly / on change PUT /agent/v1/inventory──► resources.hostname/ip/attributes
+browser: resource detail ──GET /api/resources/:id/metrics?names&from&to──► raw (≤6 h) · 1m (≤7 d) · 1h
+```
+
+| Where | What lives there |
+|---|---|
+| `backend/core/migrations/20261203090000_timescale_metrics.sql` | Turns on TimescaleDB; `metric_points` hypertable; raw retention 7 d |
+| `backend/core/migrations/20261203090100_metric_aggregates.sql` | `metric_points_1m` / `_1h` roll-ups (NO TRANSACTION), retention 90 d / 365 d |
+| `backend/core/migrations/20261203100000_create_agents.sql` | `enrollment_tokens`, `agents` |
+| `backend/core/internal/db/queries/{enrollment,agents,metrics}.sql` | All SQL; security rules live here too (single-use attach spend, site guards, live-only key lookup) |
+| `backend/core/internal/api/agent_enroll.go` | Enroll decision tree (attach / reuse with proof / back to pending / 409 / new) in one transaction |
+| `backend/core/internal/api/agent_auth.go` | `requireAgent` (Bearer key → agent + resource), last-seen throttle (10 s) |
+| `backend/core/internal/api/agent_ingest.go` | Metrics + inventory ingest, validation, string caps |
+| `backend/core/internal/api/enrollment_tokens.go` | Admin: tokens, agent info / revoke |
+| `backend/core/internal/api/metrics_query.go` | Chart API, source + step choice (`pickMetricSource`) |
+| `backend/agent/` (own Go module) | `cmd/nexus-agent` CLI · `internal/collect` (gopsutil) · `buffer` (10 min) · `client` · `runner` (loop, backoff, 401) · `service` (systemd) · `config` · `wire` (JSON contract) |
+| `frontend/src/lib/agents-api.ts`, `hooks/useAgents.ts`, `hooks/useMetrics.ts` | API calls + React Query hooks |
+| `frontend/src/components/agents/install-agent-dialog.tsx` | Install Agent dialog |
+| `frontend/src/components/resources/{resource-monitoring,agent-panel}.tsx` | Charts / cards, agent panel |
+| `frontend/src/utils/metricStats.ts` | Ranges, chart rows, formatters, `isAgentOffline` |
+
+**Rules worth remembering**
+- The server id for metrics always comes from the agent's key, never from the request body.
+- Re-enroll keeps the server's status only if the agent proves itself with its old key; otherwise the server goes back to **pending**. Another site's machine → 409.
+- Attach tokens are single-use, and can't be created while the server already has an agent or an unused attach token.
+- A deleted server's agent gets 401. Re-enrolling that machine creates a new server.
+- "Agent offline" is computed in the browser (no report for > 60 s). The `status` column stays manual until the alert evaluator (Step 3b).
+- Pages with agent-managed servers refresh every 15 s; manual-only pages don't poll.
+
+**How we tested (no tests in the repo, on purpose):** scratch Go tests run with `go test -overlay <json>` from the session scratchpad; DB tests use a `T3-…` throw-away site and clean up after themselves. Test API runs on `:5099` (`PORT=:5099`).
+
+## Install the agent on a Linux host
+
+1. Build on the dev PC: `cd backend/agent && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags "-X main.version=0.1.0" -o nexus-agent ./cmd/nexus-agent`
+2. Nexus UI → Server Sites → pick the site → **Install Agent** → Create Token (optionally "Attach to existing server"). Copy the commands shown.
+3. `scp nexus-agent <user>@<host>:~`
+4. On the host: `sudo ./nexus-agent enroll --url http://192.168.88.36:5000 --token <TOKEN> --insecure-http`
+5. On the host: `sudo ./nexus-agent install-service` (creates user `nexus-agent`, copies the binary to `/usr/local/bin`, starts the systemd unit).
+6. Check: `systemctl status nexus-agent` · `journalctl -u nexus-agent -n 20`. The server appears as **Pending approval** → Approve.
+
+Files on the host: `/etc/nexus-agent/config.yaml` · `/var/lib/nexus-agent/agent.key` (0600) · `/var/lib/nexus-agent/state.json`.
+**Before any real (non-LAN) server:** put HTTPS in front of the API and drop `--insecure-http`.
+
+## Progress / to-do
+
+**Done (2026-12-02)**
+- [x] A–F built, each reviewed by a separate reviewer; all review findings above "minor" fixed.
+- [x] Browser check on `:5000`: token create/copy (works on plain http)/list/revoke, live charts and cards, agent panel, revoke key → 401 → offline badge (56 s), re-enroll → same server and history, no badge for manual servers. Test rows deleted.
+
+**Next**
+- [ ] **Step G:** install on the spare Linux PC (above) and tick the "Done when" list there.
+- [ ] Then **Step 3b:** alert rules + evaluator (PLAN.md Phase 3) — "high CPU fires an alert".
+
+**Small issues left on purpose (fix when convenient)**
+- [ ] Agent panel "Last report" / "No agent installed" doesn't refresh by itself (agent query isn't polled); reload fixes it.
+- [ ] Server Details panel shows `ips`, `macs`, `disks` as raw JSON and labels like "Ips" / "Cpu Cores" — needs nicer formatting / labels.
+- [ ] Seed servers have `source = agent`, so they show "Agent offline" (true, no agent reports for them). Change the seed to `manual` or leave it.
+- [ ] Agent: key file written in place (not temp+rename); `useradd` without `--user-group`; HTTP client follows redirects (could forward the key); systemd has no `StartLimitIntervalSec`; re-running `install-service` doesn't restart the service.
+- [ ] Agent: main IP can be a VPN interface (`wg0`, `tun0`); network card sums docker/veth traffic if present.
+- [ ] API: device names aren't control-character-cleaned (NUL → 500); token create response lacks `Cache-Control: no-store`.
+- [ ] UI: one-time token stays in React Query memory ~5 min after the dialog closes; Esc while a token is being created loses its secret.
+- [ ] Optional: CPU / memory columns on All Servers.
