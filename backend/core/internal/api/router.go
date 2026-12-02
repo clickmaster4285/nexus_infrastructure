@@ -44,6 +44,11 @@ func NewRouter(pool *pgxpool.Pool) http.Handler {
 			sr.Patch("/{id}", handleUpdateSite(pool))
 			sr.Delete("/{id}", handleDeleteSite(pool))
 		})
+
+		pr.Route("/api/resources", func(rr chi.Router) {
+			rr.Get("/", handleListResources(pool))
+			rr.Get("/{id}", handleGetResource(pool))
+		})
 	})
 
 	return r
