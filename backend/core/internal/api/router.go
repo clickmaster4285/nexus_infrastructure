@@ -53,6 +53,8 @@ func NewRouter(pool *pgxpool.Pool) http.Handler {
 			sr.Get("/{id}", handleGetSite(pool))
 			sr.Patch("/{id}", handleUpdateSite(pool))
 			sr.Delete("/{id}", handleDeleteSite(pool))
+			sr.Post("/{id}/enrollment-tokens", handleCreateEnrollmentToken(pool))
+			sr.Get("/{id}/enrollment-tokens", handleListEnrollmentTokens(pool))
 		})
 
 		pr.Route("/api/resources", func(rr chi.Router) {
@@ -61,7 +63,13 @@ func NewRouter(pool *pgxpool.Pool) http.Handler {
 			rr.Get("/{id}", handleGetResource(pool))
 			rr.Patch("/{id}", handleUpdateResource(pool))
 			rr.Delete("/{id}", handleDeleteResource(pool))
+			rr.Get("/{id}/agent", handleGetResourceAgent(pool))
+			rr.Delete("/{id}/agent", handleRevokeResourceAgent(pool))
+			rr.Get("/{id}/metrics", handleResourceMetrics(pool))
+			rr.Get("/{id}/metrics/latest", handleLatestMetrics(pool))
 		})
+
+		pr.Delete("/api/enrollment-tokens/{id}", handleRevokeEnrollmentToken(pool))
 	})
 
 	return r
