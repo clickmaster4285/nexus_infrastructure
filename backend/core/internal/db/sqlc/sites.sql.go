@@ -123,10 +123,12 @@ func (q *Queries) ListSites(ctx context.Context) ([]Site, error) {
 
 const softDeleteSite = `-- name: SoftDeleteSite :execrows
 UPDATE sites SET deleted_at = now(), updated_at = now()
-WHERE id = $1 AND deleted_at IS NULL
+WHERE sites.id = $1 AND sites.deleted_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM resources r WHERE r.site_id = sites.id AND r.deleted_at IS NULL)
 `
 
-// 0 rows affected → not found or already deleted (handler returns 404).
+// 0 rows affected → not found, already deleted, or the site still has live
+// resources (handler checks which one). The NOT EXISTS keeps check + delete atomic.
 func (q *Queries) SoftDeleteSite(ctx context.Context, id pgtype.UUID) (int64, error) {
 	result, err := q.db.Exec(ctx, softDeleteSite, id)
 	if err != nil {

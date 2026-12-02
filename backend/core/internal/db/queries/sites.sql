@@ -28,6 +28,8 @@ WHERE id = sqlc.arg('id') AND deleted_at IS NULL
 RETURNING *;
 
 -- name: SoftDeleteSite :execrows
--- 0 rows affected → not found or already deleted (handler returns 404).
+-- 0 rows affected → not found, already deleted, or the site still has live
+-- resources (handler checks which one). The NOT EXISTS keeps check + delete atomic.
 UPDATE sites SET deleted_at = now(), updated_at = now()
-WHERE id = $1 AND deleted_at IS NULL;
+WHERE sites.id = $1 AND sites.deleted_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM resources r WHERE r.site_id = sites.id AND r.deleted_at IS NULL);

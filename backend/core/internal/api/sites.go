@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -266,6 +267,7 @@ func handleUpdateSite(pool *pgxpool.Pool) http.HandlerFunc {
 
 // handleDeleteSite soft-deletes: the row stays, deleted_at is set, and the
 // site disappears from list/get/update. Its code becomes free to reuse.
+// A site that still has live resources is refused with 409.
 func handleDeleteSite(pool *pgxpool.Pool) http.HandlerFunc {
 	q := sqlc.New(pool)
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -279,6 +281,16 @@ func handleDeleteSite(pool *pgxpool.Pool) http.HandlerFunc {
 			return
 		}
 		if n == 0 {
+			// Either the site is gone, or it still has resources attached.
+			count, err := q.CountLiveResourcesForSite(r.Context(), id)
+			if err != nil {
+				http.Error(w, "could not delete site", http.StatusInternalServerError)
+				return
+			}
+			if count > 0 {
+				http.Error(w, fmt.Sprintf("this site still has %d resource(s); move or delete them first", count), http.StatusConflict)
+				return
+			}
 			http.Error(w, "site not found", http.StatusNotFound)
 			return
 		}
