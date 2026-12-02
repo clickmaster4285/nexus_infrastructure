@@ -1,9 +1,10 @@
 "use client";
 
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useState, type FormEvent } from "react";
 import axios from "axios";
 import { Trash2 } from "lucide-react";
 
+import { FormField as Field, formInputClass } from "@/components/shared/form-field";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -86,18 +87,7 @@ function changedFields(site: Site, input: CreateSiteInput): Partial<CreateSiteIn
   return diff;
 }
 
-const labelClass = "flex flex-col gap-1.5 text-[0.625rem] font-medium text-[oklch(0.5073_0.0467_254.24)] dark:text-[oklch(0.7879_0.0377_252.13)]";
-const inputClass = "h-[2.125rem] text-[0.6875rem]";
-
-function Field({ label, error, children, className }: { label: string; error?: string; children: ReactNode; className?: string }) {
-  return (
-    <label className={`${labelClass} ${className ?? ""}`}>
-      {label}
-      {children}
-      {error && <span className="text-[0.625rem] font-normal text-destructive">{error}</span>}
-    </label>
-  );
-}
+const inputClass = formInputClass;
 
 interface SiteFormDialogProps {
   open: boolean;

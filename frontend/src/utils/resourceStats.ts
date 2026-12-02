@@ -82,3 +82,23 @@ export function resourceMatches(resource: Resource, term: string): boolean {
   return [resource.name, resource.hostname, resource.ip, resource.publicIp, resource.vendor, resource.model, ...resource.tags]
     .some((value) => value?.toLowerCase().includes(q));
 }
+
+/** Route of the Resource Detail page (every kind: server, network, IoT, …). */
+export function resourceDetailPath(resourceId: string): string {
+  return `/infrastructure/resources/${encodeURIComponent(resourceId)}`;
+}
+
+/** Known attribute keys with a nicer label than the generic split. */
+const ATTRIBUTE_LABEL: Record<string, string> = {
+  os: "Operating system",
+  deviceType: "Device type",
+  capacityTB: "Capacity (TB)",
+  capacityVA: "Capacity (VA)",
+};
+
+/** "deviceType" → "Device type"; unknown keys are split on camelCase / _ / -. */
+export function attributeLabel(key: string): string {
+  if (ATTRIBUTE_LABEL[key]) return ATTRIBUTE_LABEL[key];
+  const words = key.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}

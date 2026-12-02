@@ -7,6 +7,7 @@ package sqlc
 
 import (
 	"context"
+	"net/netip"
 
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -22,6 +23,87 @@ func (q *Queries) CountLiveResourcesForSite(ctx context.Context, siteID pgtype.U
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const createResource = `-- name: CreateResource :one
+INSERT INTO resources (site_id, kind, name, hostname, ip, public_ip, vendor, model,
+                       environment, tags, status, source, external_id, attributes)
+SELECT s.id,
+       $1::text,
+       $2::text,
+       $3::text,
+       $4::inet,
+       $5::inet,
+       $6::text,
+       $7::text,
+       $8::text,
+       $9::text[],
+       $10::text,
+       'manual',
+       $11::text,
+       $12::jsonb
+FROM sites s
+WHERE s.id = $13 AND s.deleted_at IS NULL
+RETURNING id, site_id, kind, name, hostname, ip, public_ip, vendor, model, environment, tags, status, source, external_id, attributes, last_seen_at, created_at, updated_at, deleted_at
+`
+
+type CreateResourceParams struct {
+	Kind        string      `json:"kind"`
+	Name        string      `json:"name"`
+	Hostname    string      `json:"hostname"`
+	Ip          *netip.Addr `json:"ip"`
+	PublicIp    *netip.Addr `json:"public_ip"`
+	Vendor      string      `json:"vendor"`
+	Model       string      `json:"model"`
+	Environment string      `json:"environment"`
+	Tags        []string    `json:"tags"`
+	Status      string      `json:"status"`
+	ExternalID  pgtype.Text `json:"external_id"`
+	Attributes  []byte      `json:"attributes"`
+	SiteID      pgtype.UUID `json:"site_id"`
+}
+
+// INSERT … SELECT FROM sites: no row is inserted (pgx.ErrNoRows) when the site
+// is missing or soft-deleted, so the check and the insert can't race.
+func (q *Queries) CreateResource(ctx context.Context, arg CreateResourceParams) (Resource, error) {
+	row := q.db.QueryRow(ctx, createResource,
+		arg.Kind,
+		arg.Name,
+		arg.Hostname,
+		arg.Ip,
+		arg.PublicIp,
+		arg.Vendor,
+		arg.Model,
+		arg.Environment,
+		arg.Tags,
+		arg.Status,
+		arg.ExternalID,
+		arg.Attributes,
+		arg.SiteID,
+	)
+	var i Resource
+	err := row.Scan(
+		&i.ID,
+		&i.SiteID,
+		&i.Kind,
+		&i.Name,
+		&i.Hostname,
+		&i.Ip,
+		&i.PublicIp,
+		&i.Vendor,
+		&i.Model,
+		&i.Environment,
+		&i.Tags,
+		&i.Status,
+		&i.Source,
+		&i.ExternalID,
+		&i.Attributes,
+		&i.LastSeenAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+	)
+	return i, err
 }
 
 const getResource = `-- name: GetResource :one

@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/netip"
+	"strings"
 	"time"
 
 	"github.com/clickmaster4285/nexus_infrastructure/backend/core/internal/db/sqlc"
@@ -130,5 +132,139 @@ func handleGetResource(pool *pgxpool.Pool) http.HandlerFunc {
 			return
 		}
 		writeJSON(w, http.StatusOK, resourceToPublic(res))
+	}
+}
+
+// Statuses a person may set by hand. "pending" is reserved for discovered
+// resources waiting for approval, so it can't be chosen on create.
+var manualResourceStatuses = map[string]bool{"online": true, "degraded": true, "offline": true, "maintenance": true}
+
+// createResourceBody is the POST /api/resources payload. source is not accepted:
+// everything created through this endpoint is "manual".
+type createResourceBody struct {
+	SiteID      string          `json:"siteId"`
+	Kind        string          `json:"kind"`
+	Name        string          `json:"name"`
+	Hostname    string          `json:"hostname"`
+	IP          string          `json:"ip"`
+	PublicIP    string          `json:"publicIp"`
+	Vendor      string          `json:"vendor"`
+	Model       string          `json:"model"`
+	Environment string          `json:"environment"`
+	Tags        []string        `json:"tags"`
+	Status      string          `json:"status"`
+	ExternalID  string          `json:"externalId"`
+	Attributes  json.RawMessage `json:"attributes"`
+}
+
+// parseOptionalIP returns nil for "", or an error message for an invalid address.
+func parseOptionalIP(raw, field string) (*netip.Addr, string) {
+	if raw == "" {
+		return nil, ""
+	}
+	addr, err := netip.ParseAddr(raw)
+	if err != nil {
+		return nil, field + " is not a valid IP address"
+	}
+	return &addr, ""
+}
+
+// toParams trims and validates the body. It returns a message for a 400 on bad input.
+func (b *createResourceBody) toParams() (sqlc.CreateResourceParams, string) {
+	var p sqlc.CreateResourceParams
+	for _, f := range []*string{&b.SiteID, &b.Kind, &b.Name, &b.Hostname, &b.IP, &b.PublicIP, &b.Vendor, &b.Model, &b.Environment, &b.Status, &b.ExternalID} {
+		*f = strings.TrimSpace(*f)
+	}
+	b.Kind = strings.ToLower(b.Kind)
+	b.Status = strings.ToLower(b.Status)
+	if b.Status == "" {
+		b.Status = "online"
+	}
+
+	switch {
+	case b.SiteID == "":
+		return p, "siteId is required"
+	case b.Name == "":
+		return p, "name is required"
+	case !resourceKinds[b.Kind]:
+		return p, "kind must be one of server, network, iot, storage, other"
+	case b.Status == "pending":
+		return p, "pending is only for discovered resources; use online, degraded, offline or maintenance"
+	case !manualResourceStatuses[b.Status]:
+		return p, "status must be one of online, degraded, offline, maintenance"
+	}
+	if err := p.SiteID.Scan(b.SiteID); err != nil {
+		return p, "invalid siteId"
+	}
+	var msg string
+	if p.Ip, msg = parseOptionalIP(b.IP, "ip"); msg != "" {
+		return p, msg
+	}
+	if p.PublicIp, msg = parseOptionalIP(b.PublicIP, "publicIp"); msg != "" {
+		return p, msg
+	}
+
+	// attributes must be a JSON object (the DB CHECK says the same).
+	attrs := map[string]any{}
+	if len(b.Attributes) > 0 && string(b.Attributes) != "null" {
+		if err := json.Unmarshal(b.Attributes, &attrs); err != nil {
+			return p, "attributes must be a JSON object"
+		}
+	}
+	attrJSON, _ := json.Marshal(attrs)
+
+	// Trim tags, drop empties and duplicates, keep order.
+	tags := []string{}
+	seen := map[string]bool{}
+	for _, t := range b.Tags {
+		t = strings.TrimSpace(t)
+		if t != "" && !seen[t] {
+			seen[t] = true
+			tags = append(tags, t)
+		}
+	}
+
+	p.Kind = b.Kind
+	p.Name = b.Name
+	p.Hostname = b.Hostname
+	p.Vendor = b.Vendor
+	p.Model = b.Model
+	p.Environment = b.Environment
+	p.Tags = tags
+	p.Status = b.Status
+	p.Attributes = attrJSON
+	if b.ExternalID != "" {
+		p.ExternalID = pgtype.Text{String: b.ExternalID, Valid: true}
+	}
+	return p, ""
+}
+
+// POST /api/resources — manual add. 201 with the created resource.
+func handleCreateResource(pool *pgxpool.Pool) http.HandlerFunc {
+	q := sqlc.New(pool)
+	return func(w http.ResponseWriter, r *http.Request) {
+		var body createResourceBody
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, "invalid JSON body", http.StatusBadRequest)
+			return
+		}
+		params, msg := body.toParams()
+		if msg != "" {
+			http.Error(w, msg, http.StatusBadRequest)
+			return
+		}
+		res, err := q.CreateResource(r.Context(), params)
+		if err != nil {
+			switch {
+			case errors.Is(err, pgx.ErrNoRows):
+				http.Error(w, "site not found", http.StatusBadRequest)
+			case isUniqueViolation(err):
+				http.Error(w, "a resource with this externalId already exists", http.StatusConflict)
+			default:
+				http.Error(w, "could not create resource", http.StatusInternalServerError)
+			}
+			return
+		}
+		writeJSON(w, http.StatusCreated, resourceToPublic(res))
 	}
 }

@@ -1,9 +1,10 @@
 "use client";
 
 import { useMemo, useState, type ReactNode } from "react";
-import { Download, RefreshCw, Search } from "lucide-react";
+import { Download, Plus, RefreshCw, Search } from "lucide-react";
 
 import { PageHeader } from "@/components/layout/page-header";
+import { ResourceFormDialog } from "@/components/resources/resource-form-dialog";
 import { ResourcesTable } from "@/components/resources/resources-table";
 import { MetricCard } from "@/components/shared/metric-card";
 import { Button } from "@/components/ui/button";
@@ -68,6 +69,7 @@ export function AllServersDashboard() {
   const [status, setStatus] = useState<string>(ALL);
   const [siteId, setSiteId] = useState<string>(ALL);
   const [environment, setEnvironment] = useState<string>(ALL);
+  const [addOpen, setAddOpen] = useState(false);
 
   // Filter options come from the data, so they never offer a value with zero rows.
   const siteOptions = useMemo(
@@ -146,6 +148,7 @@ export function AllServersDashboard() {
             </SelectContent>
           </Select>
           <div className="ml-auto flex gap-2">
+            <Button onClick={() => setAddOpen(true)}><Plus size={13} aria-hidden="true" />Add Server</Button>
             <Button variant="outline" onClick={exportCsv} disabled={filtered.length === 0}><Download size={13} aria-hidden="true" />Export</Button>
             <Button variant="outline" onClick={refresh} disabled={refreshing} aria-label="Refresh servers"><RefreshCw size={14} className={refreshing ? "animate-spin" : undefined} /></Button>
           </div>
@@ -155,6 +158,8 @@ export function AllServersDashboard() {
           {serversQuery.isSuccess && total > 0 && `${filtered.length} of ${total} servers · `}CPU, memory, disk and uptime arrive with the monitoring agent (Phase 3).
         </p>
       </Card>
+
+      <ResourceFormDialog open={addOpen} onOpenChange={setAddOpen} kind="server" />
     </div>
   );
 }

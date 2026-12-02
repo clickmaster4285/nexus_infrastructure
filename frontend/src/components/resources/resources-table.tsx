@@ -13,6 +13,7 @@ import {
   RESOURCE_STATUS_LABEL,
   lastSeenLabel,
   resourceDetail,
+  resourceDetailPath,
 } from "@/utils/resourceStats";
 import { siteDetailPath } from "@/utils/siteStats";
 
@@ -73,7 +74,7 @@ export function ResourcesTable({ resources, showKind = false, sitesById, detailL
                   <div className="flex min-w-0 items-center gap-2">
                     {!showKind && <KindIcon size={15} className="shrink-0 text-muted-foreground" aria-hidden="true" />}
                     <div className="min-w-0">
-                      <div className="truncate font-semibold text-foreground">{resource.name}</div>
+                      <Link href={resourceDetailPath(resource.id)} className="block truncate font-semibold text-foreground hover:text-primary hover:underline">{resource.name}</Link>
                       {resource.hostname && <div className="truncate text-[0.6875rem] text-muted-foreground">{resource.hostname}</div>}
                     </div>
                   </div>

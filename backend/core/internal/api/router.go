@@ -47,6 +47,7 @@ func NewRouter(pool *pgxpool.Pool) http.Handler {
 
 		pr.Route("/api/resources", func(rr chi.Router) {
 			rr.Get("/", handleListResources(pool))
+			rr.Post("/", handleCreateResource(pool))
 			rr.Get("/{id}", handleGetResource(pool))
 		})
 	})

@@ -52,3 +52,28 @@ export async function getResource(id: string): Promise<Resource> {
   const { data } = await api.get<Resource>(`/api/resources/${encodeURIComponent(id)}`);
   return data;
 }
+
+/** Statuses a person may pick when adding by hand (`pending` is for discovery only). */
+export const MANUAL_RESOURCE_STATUSES = ["online", "degraded", "offline", "maintenance"] as const satisfies readonly ResourceStatus[];
+
+/** `POST /api/resources` body. `source` is always `manual` server-side. */
+export type CreateResourceInput = {
+  siteId: string;
+  kind: ResourceKind;
+  name: string;
+  hostname?: string;
+  ip?: string;
+  publicIp?: string;
+  vendor?: string;
+  model?: string;
+  environment?: string;
+  tags?: string[];
+  status?: (typeof MANUAL_RESOURCE_STATUSES)[number];
+  externalId?: string;
+  attributes?: Record<string, unknown>;
+};
+
+export async function createResource(input: CreateResourceInput): Promise<Resource> {
+  const { data } = await api.post<Resource>("/api/resources", input);
+  return data;
+}

@@ -152,7 +152,7 @@ Configure and manage **sites** first. Then attach servers / devices / IoT to a s
 | B | sqlc list/get (filter by `site_id`, `kind`); site delete → 409 if it has live resources |
 | C | `GET /api/resources?site_id=&kind=` + `GET /api/resources/:id` |
 | D | Seed servers under sites |
-| E | All Servers / device pages read API; site detail shows its resources — 🟡 Site Detail (`/infrastructure/server-sites/[siteId]`) ✅ · All Servers on API ✅ · Network Devices + Server Details still mock |
+| E | All Servers / device pages read API; site detail shows its resources — ✅ Site Detail (`/infrastructure/server-sites/[siteId]`) · All Servers · Network Devices · Resource Detail (`/infrastructure/resources/[id]`) · Add Resource form (`POST /api/resources`) |
 
 **Decisions (2b, 2026-12-02):**
 - **One `resources` table for every kind** (`server | network | iot | storage | other`). Alerts, incidents, backups, maintenance, tags, map and search all point at "a resource". Servers / Network Devices / IoT pages are filtered views (`?kind=`), not separate tables.
@@ -164,7 +164,8 @@ Configure and manage **sites** first. Then attach servers / devices / IoT to a s
 - **CPU / memory / disk / latency / uptime are not columns**: they are metrics (Phase 3, Timescale). Pages show "—" until then.
 - **Soft delete** like sites (`deleted_at`). **A site with live resources cannot be deleted** → `DELETE /api/sites/:id` returns 409.
 - **Agents push outward only** (HTTPS, per-agent token); we never connect into a customer network.
-- **Frontend (2b-E):** `lib/resources-api.ts` → `hooks/useResources.ts` (keys `["resources", …]`) → `utils/resourceStats.ts`; one shared `components/resources/resources-table.tsx` for Site Detail and All Servers. Server rows don't link anywhere until Server Details moves to the API. `mocks/servers.ts` stays (other pages import it).
+- **Frontend (2b-E):** `lib/resources-api.ts` → `hooks/useResources.ts` (keys `["resources", …]`) → `utils/resourceStats.ts`; one shared `components/resources/resources-table.tsx` for Site Detail and All Servers. Every resource name links to the **Resource Detail** page `/infrastructure/resources/[id]` (all kinds). The old mock Server Details route `/infrastructure/server-details/[name]` stays only because ~7 mock pages (certificates, backups, maintenance, runbooks, auth events, topology, vulnerabilities) link to it by mock name; retire it when those pages move to the API. `mocks/servers.ts` stays for the same reason.
+- **Manual add (`POST /api/resources`):** `source` is always `manual` (server-side); `pending` can't be chosen by hand; the site must be live (checked inside the INSERT). Bad IP → 400, duplicate `externalId` → 409. Edit/delete of resources is not built yet.
 
 ### Out of scope for Step 2
 

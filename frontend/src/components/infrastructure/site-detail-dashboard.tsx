@@ -5,11 +5,12 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import axios from "axios";
-import { Pencil, RefreshCw, Search } from "lucide-react";
+import { Pencil, Plus, RefreshCw, Search } from "lucide-react";
 
 import { SiteFormDialog } from "@/components/infrastructure/site-form-dialog";
 import { PanelMessage, SiteStatusBadge, siteLocation } from "@/components/infrastructure/site-ui";
 import { PageHeader } from "@/components/layout/page-header";
+import { ResourceFormDialog } from "@/components/resources/resource-form-dialog";
 import { ResourcesTable } from "@/components/resources/resources-table";
 import { CountryFlag } from "@/components/shared/country-flag";
 import { MetricCard } from "@/components/shared/metric-card";
@@ -50,6 +51,7 @@ export function SiteDetailDashboard({ siteId }: { siteId: string }) {
   const [kind, setKind] = useState<ResourceKind | "all">("all");
   const [search, setSearch] = useState("");
   const [formOpen, setFormOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
 
   const kindCounts = useMemo(() => countResourcesBy(resources, "kind"), [resources]);
   const statusCounts = useMemo(() => countResourcesBy(resources, "status"), [resources]);
@@ -99,7 +101,7 @@ export function SiteDetailDashboard({ siteId }: { siteId: string }) {
   let resourcesBody: ReactNode;
   if (resourcesQuery.isPending) resourcesBody = <PanelMessage>Loading resources…</PanelMessage>;
   else if (resourcesQuery.isError) resourcesBody = <PanelMessage><span>Could not load resources: {getApiErrorMessage(resourcesQuery.error)}. <button type="button" onClick={() => void resourcesQuery.refetch()} className="font-semibold text-primary hover:underline">Retry</button></span></PanelMessage>;
-  else if (resources.length === 0) resourcesBody = <PanelMessage>No resources at this site yet. Servers, network and IoT devices appear here once they are added or discovered.</PanelMessage>;
+  else if (resources.length === 0) resourcesBody = <PanelMessage><span>No resources at this site yet. <button type="button" onClick={() => setAddOpen(true)} className="font-semibold text-primary hover:underline">Add the first one</button>, or wait for the agent to discover them.</span></PanelMessage>;
   else if (visible.length === 0) resourcesBody = <PanelMessage>No resources match this filter.</PanelMessage>;
   else resourcesBody = <ResourcesTable resources={visible} showKind />;
 
@@ -113,6 +115,7 @@ export function SiteDetailDashboard({ siteId }: { siteId: string }) {
         statusBadge={<SiteStatusBadge status={site.status} />}
         showRefresh={false}
         actions={<>
+          <Button onClick={() => setAddOpen(true)}><Plus size={16} />Add Resource</Button>
           <Button variant="outline" onClick={() => setFormOpen(true)}><Pencil size={16} />Edit Site</Button>
           <Button variant="outline" onClick={refresh} disabled={refreshing} aria-label="Refresh site"><RefreshCw size={16} className={refreshing ? "animate-spin" : undefined} /></Button>
         </>}
@@ -164,6 +167,8 @@ export function SiteDetailDashboard({ siteId }: { siteId: string }) {
         {resourcesBody}
         <p className="mt-2 border-t border-border pt-2 text-[0.6875rem] text-muted-foreground">CPU, memory, uptime and other live metrics arrive with the monitoring agent (Phase 3).</p>
       </Panel>
+
+      <ResourceFormDialog open={addOpen} onOpenChange={setAddOpen} siteId={site.id} />
 
       <SiteFormDialog
         open={formOpen}
