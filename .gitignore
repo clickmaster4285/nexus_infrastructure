@@ -38,3 +38,6 @@ venv/
 
 # Logs
 *.log
+
+# nexus-agent build output
+backend/agent/nexus-agent

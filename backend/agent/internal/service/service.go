@@ -51,6 +51,12 @@ func Install(binaryPath string) error {
 	if os.Geteuid() != 0 {
 		return fmt.Errorf("install-service must run as root")
 	}
+	// Check before changing anything, so a wrong order leaves the host untouched.
+	for _, p := range []string{config.ConfigPath, config.KeyFile} {
+		if _, err := os.Stat(p); err != nil {
+			return fmt.Errorf("%s not found: run 'sudo nexus-agent enroll --url … --token …' first, then install-service", p)
+		}
+	}
 	if _, err := user.Lookup(config.ServiceUser); err != nil {
 		if err := sh("useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", config.ServiceUser); err != nil {
 			return err
