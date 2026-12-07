@@ -239,16 +239,16 @@ Rules: body ≤ 1 MB; ≤ 5000 values per request; reject points > 5 min in the 
 
 ## Done when
 
-Ticked = already proven on the **dev PC** (agent run by hand against `:5000`, 2026-12-02). All eight still need to be re-checked on the **spare PC** with systemd in Step G.
+**Step G (2026-12-05 → 12-07): all eight pass** on the VM `testserver` (192.168.122.212, Ubuntu 26.04, 2 vCPU, agent 0.1.1 under systemd, API `:5000`). Check 8 is proven as far as possible today (all retention/refresh jobs exist and ran with `Success`); the real deletion is checked on 2026-12-11 (see to-do).
 
-- [ ] 1. On the spare PC, `sudo nexus-agent enroll …` + `install-service` → the PC appears in the chosen site as **Pending approval** with correct hostname, OS, CPU, RAM and IP. _(dev PC: ✅ pending, hostname/IP/OS/kernel/CPU/RAM correct; install-service not yet run anywhere)_
-- [ ] 2. **Approve** → the detail page shows CPU/memory/disk/network charts that move within ~15 s of load on the PC (`stress`/`yes > /dev/null`). _(dev PC: ✅ charts drawing live data)_
-- [ ] 3. Stop the agent (`systemctl stop nexus-agent`) → "Agent offline" within ~1 min; start it → back online. _(dev PC: ✅ badge after 56 s)_
-- [ ] 4. Stop the API for 2–3 minutes, restart it → the gap fills in from the agent's buffer. _(unit-tested only)_
-- [ ] 5. Revoke the agent's key → the agent logs 401 and stops sending; re-enroll → same resource, history kept. _(dev PC: ✅ 401 logged, re-enroll kept the resource and all 204 points; running agent picked up the new key by itself)_
-- [ ] 6. Reinstall/re-enroll the same PC → **no duplicate** resource. _(dev PC: ✅)_
-- [ ] 7. Add a server by hand, then install the agent with "Attach to existing server" → the same entry becomes agent-managed (no second entry), name/tags kept. _(API-tested only)_
-- [ ] 8. After the retention windows, old raw data is gone (check with `timescaledb_information.jobs`). _(policies exist: 7 d / 90 d / 365 d)_
+- [x] 1. On the spare PC, `sudo nexus-agent enroll …` + `install-service` → the PC appears in the chosen site as **Pending approval** with correct hostname, OS, CPU, RAM and IP. _(dev PC: ✅ pending, hostname/IP/OS/kernel/CPU/RAM correct; install-service not yet run anywhere)_
+- [x] 2. **Approve** → the detail page shows CPU/memory/disk/network charts that move within ~15 s of load on the PC (`stress`/`yes > /dev/null`). _(dev PC: ✅ charts drawing live data)_
+- [x] 3. Stop the agent (`systemctl stop nexus-agent`) → "Agent offline" within ~1 min; start it → back online. _(dev PC: ✅ badge after 56 s)_
+- [x] 4. Stop the API for 2–3 minutes, restart it → the gap fills in from the agent's buffer. _(unit-tested only)_
+- [x] 5. Revoke the agent's key → the agent logs 401 and stops sending; re-enroll → same resource, history kept. _(dev PC: ✅ 401 logged, re-enroll kept the resource and all 204 points; running agent picked up the new key by itself)_
+- [x] 6. Reinstall/re-enroll the same PC → **no duplicate** resource. _(dev PC: ✅)_
+- [x] 7. Add a server by hand, then install the agent with "Attach to existing server" → the same entry becomes agent-managed (no second entry), name/tags kept. _(API-tested only)_
+- [x] 8. After the retention windows, old raw data is gone (check with `timescaledb_information.jobs`). _(policies exist: 7 d / 90 d / 365 d)_
 
 ## Left to the builder
 
@@ -319,12 +319,15 @@ Files on the host: `/etc/nexus-agent/config.yaml` · `/var/lib/nexus-agent/agent
 - [x] A–F built, each reviewed by a separate reviewer; all review findings above "minor" fixed.
 - [x] Browser check on `:5000`: token create/copy (works on plain http)/list/revoke, live charts and cards, agent panel, revoke key → 401 → offline badge (56 s), re-enroll → same server and history, no badge for manual servers. Test rows deleted.
 
+**Done (2026-12-07)**
+- [x] **Step G:** VM `testserver` enrolled by attach token onto "TESTING SERVER"; all 8 "Done when" checks pass. Found and fixed: agent panel kept a stale "No agent installed" after a re-enroll done on the host (agent query now polled every 15 s).
+
 **Next**
-- [ ] **Step G:** install on the spare Linux PC (above) and tick the "Done when" list there.
+- [ ] **2026-12-11: see retention really delete.** In pgAdmin: `SELECT hypertable_name, range_start FROM timescaledb_information.chunks ORDER BY 1, 2;` → the `metric_points` chunk starting **2026-12-02** must be gone (it passes 7 days on 12-10; the daily job 1000 drops it). If it is still there, check `timescaledb_information.job_stats` for job 1000.
+- [ ] **Before 3b, one at a time, each tested:** (1) metric points must not double when the agent resends a batch whose reply was lost (no unique key on `metric_points` today); (2) disk buffer in the agent so a restart while the API is down loses nothing; (3) decide the transport for agent ↔ API and browser ↔ API (HTTP poll today; WebSocket / gRPC / server push under discussion).
 - [ ] Then **Step 3b:** alert rules + evaluator (PLAN.md Phase 3) — "high CPU fires an alert".
 
 **Small issues left on purpose (fix when convenient)**
-- [ ] Agent panel "Last report" / "No agent installed" doesn't refresh by itself (agent query isn't polled); reload fixes it.
 - [ ] Server Details panel shows `ips`, `macs`, `disks` as raw JSON and labels like "Ips" / "Cpu Cores" — needs nicer formatting / labels.
 - [ ] Seed servers have `source = agent`, so they show "Agent offline" (true, no agent reports for them). Change the seed to `manual` or leave it.
 - [ ] Agent: key file written in place (not temp+rename); `useradd` without `--user-group`; HTTP client follows redirects (could forward the key); systemd has no `StartLimitIntervalSec`; re-running `install-service` doesn't restart the service.

@@ -62,6 +62,8 @@ export function useResourceAgent(resourceId: string | null | undefined, options:
       }
     },
     enabled: Boolean(resourceId) && (options.enabled ?? true),
+    // Enroll / re-enroll happens on the host, not in this browser, so poll like the resource itself does.
+    refetchInterval: 15_000,
   });
 }
 
