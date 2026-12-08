@@ -324,7 +324,7 @@ Files on the host: `/etc/nexus-agent/config.yaml` · `/var/lib/nexus-agent/agent
 
 **Next**
 - [ ] **2026-12-11: see retention really delete.** In pgAdmin: `SELECT hypertable_name, range_start FROM timescaledb_information.chunks ORDER BY 1, 2;` → the `metric_points` chunk starting **2026-12-02** must be gone (it passes 7 days on 12-10; the daily job 1000 drops it). If it is still there, check `timescaledb_information.job_stats` for job 1000.
-- [ ] **Before 3b, one at a time, each tested:** (1) metric points must not double when the agent resends a batch whose reply was lost (no unique key on `metric_points` today); (2) disk buffer in the agent so a restart while the API is down loses nothing; (3) decide the transport for agent ↔ API and browser ↔ API (HTTP poll today; WebSocket / gRPC / server push under discussion).
+- [ ] **Before 3b: live connections**, one step at a time, each tested — design: [2026-12-07-live-connections-design.md](superpowers/specs/2026-12-07-live-connections-design.md) (draft, awaiting owner approval). (1) no duplicate metric points (unique index + `ON CONFLICT DO NOTHING`, roll-ups catch late data); (2) agent disk buffer, 24 h / 50 MB, JSON lines; (3) agent ↔ API on one gRPC bidirectional stream (Connect), retest Step G checks 1–7; (4) browser live metrics via Connect server-streaming, REST stays; 2 s live-only sampling while someone watches, never stored, agent stops by itself after 60 s without renewal (decided 2026-12-08); (5+) more live streams, then the browser terminal (WebSocket).
 - [ ] Then **Step 3b:** alert rules + evaluator (PLAN.md Phase 3) — "high CPU fires an alert".
 
 **Small issues left on purpose (fix when convenient)**

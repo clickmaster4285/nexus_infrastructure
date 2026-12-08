@@ -100,13 +100,21 @@ Ordered plan (auth first, then resources): **[docs/PHASE2.md](docs/PHASE2.md)**.
 
 ## Phase 3 – First vertical slice: server → metrics → alert → incident
 
-**Step 3a – host agent + metrics:** [docs/PHASE3.md](docs/PHASE3.md) (built 2026-12-02; spare-PC rollout left)
+**Step 3a – host agent + metrics:** [docs/PHASE3.md](docs/PHASE3.md) (built 2026-12-02; Step G passed on VM 2026-12-07)
 
 - [x] `GET /api/resources`, `/api/resources/:id`
 - [x] TimescaleDB on: `metric_points` hypertable + 1m/1h roll-ups + retention
 - [x] Agent API `/agent/v1/enroll`, `/metrics`, `/inventory` (per-agent keys) + query `GET /api/resources/:id/metrics?names&from&to` and `/metrics/latest`
 - [x] Host agent `nexus-agent` (Go, `backend/agent`) + Install Agent dialog + charts + "Agent offline" badge
-- [ ] Step 3a-G: install on the spare Linux PC and run the "Done when" checks
+- [x] Step 3a-G: installed on VM `testserver`, all 8 "Done when" checks pass (2026-12-07)
+
+**Live connections (before 3b):** [design](docs/superpowers/specs/2026-12-07-live-connections-design.md) (draft, awaiting approval)
+
+- [ ] 1 No duplicate metric points (unique index + skip on conflict)
+- [ ] 2 Agent disk buffer (24 h / 50 MB, JSON lines)
+- [ ] 3 Agent ↔ API on a gRPC stream (Connect); retest Step G checks 1–7
+- [ ] 4 Browser live metrics stream (Connect server-streaming); 2 s live-only sampling while watched, never stored
+- [ ] 5+ More live streams (agent status, All Servers, alerts), then browser terminal (WebSocket)
 
 **Step 3b onwards:**
 
@@ -130,6 +138,6 @@ OpenTelemetry traces/APM · dependency graph and root-cause analysis · anomaly 
 
 ## Next action
 
-**Next:** Phase 3 **Step 3a-G** — install `nexus-agent` on the spare Linux PC and tick the "Done when" list ([docs/PHASE3.md](docs/PHASE3.md), section "Install the agent on a Linux host"). Then **Step 3b**: alert rules + evaluator ("a real host reporting high CPU fires an alert").
+**Next:** approve the [live connections design](docs/superpowers/specs/2026-12-07-live-connections-design.md), then build its steps 1–4 one at a time, each tested ([docs/PHASE3.md](docs/PHASE3.md) "Next"). Then **Step 3b**: alert rules + evaluator ("a real host reporting high CPU fires an alert").
 
 Details: [docs/PHASE3.md](docs/PHASE3.md) · [docs/PHASE2.md](docs/PHASE2.md) · [docs/BACKEND.md](docs/BACKEND.md) · [docs/LOCAL_INFRA.md](docs/LOCAL_INFRA.md).
