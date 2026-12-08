@@ -1,0 +1,139 @@
+# Live connections: no duplicates, disk buffer, agent on gRPC, live browser updates
+
+Date: 2026-12-07 · Branch: `mod/sites` · Comes after Phase 3 Step 3a (all 8 checks passed, [docs/PHASE3.md](../../PHASE3.md)) and before Step 3b (alert rules).
+
+## Why
+
+The owner wants every connection in Nexus to be **faster, more reliable, accurate and consistent**, and wants the transport decided **now**, so it isn't rebuilt and every check retested later. A second reason: a later feature will **run commands on a server from the browser** (a terminal-like view). The server must be able to reach the agent for that, and the agent must still open no port.
+
+Today (Step 3a):
+- The agent POSTs JSON to `/agent/v1/metrics` every 15 s ([agent_ingest.go](../../../backend/core/internal/api/agent_ingest.go)). Unsent samples wait in a **RAM** queue, max 10 min ([buffer.go](../../../backend/agent/internal/buffer/buffer.go), [runner.go:22](../../../backend/agent/internal/runner/runner.go#L22)).
+- The browser re-asks every 15 s ([useMetrics.ts](../../../frontend/src/hooks/useMetrics.ts)). The "Agent offline" badge appears after 60 s without a report.
+
+Problems found:
+1. **Doubles:** if the API saves a batch but its reply is lost, the agent resends and the points are stored twice. `metric_points` has no unique key ([20261203090000_timescale_metrics.sql:7-13](../../../backend/core/migrations/20261203090000_timescale_metrics.sql#L7-L13)). Averages and charts are then wrong. (Checked 2026-12-07: 0 duplicates exist today.)
+2. **Lost data:** an agent or host restart while the API is down loses everything in the RAM queue. Outages over 10 min lose their oldest part.
+3. **Slow / one-way:** charts are up to 15 s late. The server cannot send anything to the agent.
+
+## Goals
+
+1. A resent batch is never stored twice.
+2. Samples survive an agent restart or host reboot while the API is down, for up to **24 h** of outage.
+3. Agent ↔ API runs over **one long-lived gRPC stream** that the agent opens. The API can send messages down it (acks now, commands later).
+4. The resource detail page shows new points **about 1 s** after the agent sends them, with no 15 s polling.
+5. Built and tested **one step at a time**, in the order below, each step finished and checked before the next starts.
+
+## Non-goals (this design)
+
+- Running commands on a server, and the browser terminal (WebSocket). Only the stream shape leaves room for them.
+- Moving existing REST endpoints (auth, sites, resources, tokens, agent panel, metric ranges) to Connect. They stay REST. They may move one at a time later, each as its own decision.
+- Live streams for anything except one resource's metrics: no status, offline badge, list pages or alerts yet ("more live streams as features need them").
+- HTTPS/TLS (still required before real servers; see Constraints).
+- Windows agent, agent auto-update.
+
+## Anti-goals (a failure even if it works)
+
+- A revoked agent can keep sending over a stream that was opened before the revoke.
+- One host can write data for another resource (still decided only by the key, never by ids the agent sends).
+- The disk buffer grows without limit or noticeably loads the host (target stays < 1 % CPU, < 30 MB RAM; disk ≤ 50 MB).
+- A browser tab holds more than **one** live connection to the API (browsers allow only 6 per server on plain http).
+- Existing pages or the Step 3a checks stop working.
+- The old agent (0.1.x) needs a **re-enroll** to move to the new version. The key and config on the host must keep working.
+
+## Constraints
+
+- Go 1.27 (`backend/core`, `backend/agent` are separate modules), chi router, sqlc + goose, TimescaleDB, Next 16 + React Query, TypeScript 7 (see [CLAUDE.md](../../../CLAUDE.md)).
+- The owner runs all migrations (`goose up`). The builder writes them and gives the command.
+- Development runs on `:5099` (`PORT=:5099`). The owner's API on `:5000` is not touched; ask them to restart it.
+- No tests in the repo. Scratch tests run via `go test -overlay` from a scratch folder.
+- One port only: REST, Connect (browser) and gRPC (agent) are served on the same `PORT`. On plain http that needs HTTP/1.1 **and** unencrypted HTTP/2 (h2c) on the same server (Go's `http.Server.Protocols`).
+- LAN + plain http stays allowed only with the agent's `--insecure-http`, as today. TLS before real servers is unchanged.
+- Install tools as they're needed and note them in [docs/BACKEND.md](../../BACKEND.md) (buf, protoc-gen-go, protoc-gen-connect-go, protoc-gen-es; npm `@bufbuild/protobuf`, `@connectrpc/connect`, `@connectrpc/connect-web`).
+
+## Approaches considered
+
+**Agent ↔ API**
+- A. Keep HTTP POST, add the fixes. Smallest, but no server → agent path, which the planned command feature needs.
+- B. WebSocket per agent. Two-way, but message types, acks, keepalive and reconnect would all be hand-built.
+- **C. gRPC bidirectional stream (chosen).** Two-way, typed `.proto` messages, keepalive built in. It's also the same protocol already planned for Go ↔ Python adapters.
+
+**Browser ↔ API**
+- 2. SSE push + REST. Small, but live messages would be hand-written JSON next to the agent's `.proto`.
+- **4. Connect server-streaming for live data, REST stays (chosen).** Live messages come from the same `.proto` toolchain as the agent, typed on both ends, and nothing that works today is rewritten. The owner called it "a good mid point".
+- 5. Connect for every endpoint. A single style everywhere, but every page gets rewritten and retested with no speed or reliability gain for one-shot clicks.
+- gRPC-Web via Envoy: not needed (Connect serves browsers directly). WebRTC: built for audio/video, wrong tool.
+
+One Go library, **Connect (`connectrpc.com/connect`)**, serves both: real gRPC to the agent and the Connect protocol to the browser.
+
+## The steps (in this order, each tested before the next)
+
+### Step 1: No duplicate points
+
+- New migration: a **unique index on `metric_points (resource_id, name, device, time)`**. It can replace `metric_points_series_idx` (same columns), so the table keeps one index. On a hypertable a unique index must include `time`, and this one does.
+- Ingest inserts with "skip if it already exists" (`ON CONFLICT DO NOTHING`). Today's insert uses COPY (`InsertMetricPoints :copyfrom`), which can't skip conflicts. How it's replaced is left to the builder (e.g. `INSERT … SELECT unnest(…) ON CONFLICT DO NOTHING`, or COPY into a temp table then insert). The response reports how many points were new and how many were duplicates.
+- The agent must resend a sample with **exactly the same timestamp** it was first sent with (true today; must stay true through the disk buffer and protobuf).
+- **Late data reaches every chart (builder's call, from review):** today the 1m roll-up only re-reads the last hour and the 1h roll-up the last 3 hours, so points that arrive after a long outage (now possible: up to 24 h, Step 2) would fill the 1h chart but leave holes in 24h/7d/30d. Fix it in this step: widen the refresh windows to cover the 24 h buffer limit, or refresh the affected window after a late batch. The builder picks one and notes the cost.
+- **Rollout order (shared database):** `:5000` and `:5099` use the same `nexus` database ([docs/LOCAL_INFRA.md](../../LOCAL_INFRA.md)). The new insert (`ON CONFLICT DO NOTHING`, harmless without the index) ships and the owner restarts `:5000` **first**. Only then does the owner run the migration. Otherwise a resend into the old COPY insert would fail on the new index.
+- **Done when:** sending the same batch twice to `:5099` stores it once (row count unchanged, second reply says "duplicates: N"); charts unchanged; a batch timestamped 5 h ago shows up in the 24h and 7d charts too.
+
+### Step 2: Disk buffer in the agent
+
+- Samples are written to disk under `/var/lib/nexus-agent/` (already the agent's state dir, [config.go:15](../../../backend/agent/internal/config/config.go#L15)) **before** they are sent. They're removed only after the API confirms them.
+- Limits: keep at most **24 h** of samples or **50 MB**, whichever is hit first. The oldest are dropped first and the drop is logged. (A sample is about 1 KB, so 24 h ≈ 6 MB for one host.)
+- Format: **owner's preference is to be able to look inside it** while learning. Proposed: plain append-only files of one JSON line per sample (readable with `cat`, no new dependency), rotated into small segment files. The exact layout (segment size, how "sent up to here" is recorded, fsync) is left to the builder, with a short note in PHASE3 explaining it.
+- A corrupted or half-written last line (power cut) is skipped with a log line, never a crash.
+- **While revoked (401 / unauthenticated):** keep sampling into the buffer within the same limits. After a re-enroll onto the same resource, the buffered samples are sent. They are this host's real measurements, delivered only with its own new key, and Step G check 5 already expects "history kept". (Builder's call, from review.)
+- **A batch the API rejects as invalid** (today's 400) is dropped from the buffer and logged, as today. It is never retried forever.
+- Works with the current HTTP transport. Step 3 then reuses it.
+- **Done when:** on the VM, stop the API, then restart the agent (and separately reboot the VM) while the API is down, then start the API → no gap in the chart. Kill the API for longer than the size/age limit in a scratch test → oldest dropped, logged, agent memory stays flat.
+
+### Step 3: Agent ↔ API on gRPC
+
+**Contract** (`.proto`, names indicative):
+- `Enroll(EnrollRequest) → EnrollResponse`: a unary call with the same fields and the same decision tree as today's `/agent/v1/enroll` ([agent_enroll.go](../../../backend/core/internal/api/agent_enroll.go)).
+- `Connect(stream AgentMessage) ↔ stream ServerMessage`: one long-lived stream per agent.
+  - Agent → server: `Hello{version}`, `Batch{seq, samples}`, `Inventory{…}`.
+  - Server → agent: `Ack{seq, accepted, duplicates}`, plus room for later messages (e.g. config change, commands) without breaking old agents.
+- The key goes in the stream's request headers (`authorization: Bearer <key>`), checked **when the stream opens** with the same lookup as today ([agent_auth.go](../../../backend/core/internal/api/agent_auth.go)). Identity comes from the key only. `resource_id` is never read from messages.
+
+**Behaviour:**
+- The agent sends a batch, waits for its `Ack`, and only then removes it from the disk buffer. After a reconnect, everything un-acked is resent (Step 1 makes that safe).
+- **Revoke closes the stream at once:** the API keeps a list of open agent streams. The revoke handler closes that agent's stream, and the agent gets "unauthenticated" and behaves as today after a 401 (waits, rereads the key file, retries). As a safety net, each open stream rechecks its key about every 60 s.
+- Keepalive pings (about every 20 s) so a dead connection is noticed in under a minute on both sides. `last_seen_at` keeps being updated as today, so the existing 60 s offline badge keeps working unchanged.
+- Reconnect with the same backoff as today (1 s doubling to 60 s, ±20 % jitter).
+- Inventory: sent on stream open and when it changes, same rules as today.
+- Also close the stream when the agent's resource is soft-deleted (that invalidates the key just like a revoke).
+- Served on the same port as REST: HTTP/1.1 + h2c. Nothing sits between the VM/browser and the API today (no nginx, no Next rewrite; the browser calls `NEXT_PUBLIC_API_URL` directly). A future reverse proxy must pass h2c/HTTP2 and must not buffer streams. Note that in the TLS work. The old `/agent/v1/*` REST routes are **removed** once the VM agent runs the new version (only one agent exists).
+- **Upgrade path:** replace the binary (v0.2.0) and restart the service. The config and key from 0.1.x keep working, with no re-enroll. Install commands in the UI dialog and PHASE3 install guide stay the same (`enroll --url … --token … --insecure-http`, `install-service`).
+- Generated code: one `.proto` source tree, Go code used by both Go modules, TS code in the frontend. Where the generated Go lives (shared module vs generated into each) is left to the builder.
+
+**Done when:** Step G checks 1–7 pass again on the VM ([docs/PHASE3.md](../../PHASE3.md) "Done when"), plus:
+- Revoke in the UI → the VM journal shows the stream closed within ~2 s, and no more points arrive.
+- Pull the VM's network (or `iptables` drop) → both sides notice within ~1 min. Reconnect → no gap, no doubles.
+- 0.1.1 → 0.2.0 upgrade on the VM without re-enroll.
+
+### Step 4: Browser live stream for metrics
+
+- `.proto` service for the browser, e.g. `WatchMetrics(resource_id) → stream Sample` (server-streaming). Served by Connect on the same port, behind the **same cookie login** as REST (`requireAuth`). CORS also allows the Connect request headers.
+- Inside the API: when ingest has saved a batch, it publishes it to an **in-memory hub**. Open `WatchMetrics` streams for that resource receive it. A slow browser must never block ingest (drop to that watcher and let it resync).
+- Browser: **one live connection per tab**, owned by one shared provider. The detail page asks it for its resource. Leaving the page ends the subscription.
+- On (re)connect the browser reloads the current values via the existing REST calls, then applies live points. That way nothing is missed during a drop. It reconnects with backoff.
+- Live points update the **1h chart and the current-value cards** on the resource detail page. The 15 s polling for those is removed while the stream is healthy. If the stream is down, polling comes back as a fallback. Other ranges (24h/7d/30d) behave as today.
+- **Done when:** load on the VM (`yes > /dev/null`) shows on the 1h chart in about 1–2 s; DevTools shows one stream per tab and no 15 s metric polls; stopping the API and starting it again → the page recovers by itself with no gap; logged-out request to the stream → rejected.
+
+### Step 5 onward: more live streams, each as its own small design
+
+First candidates, in likely order: agent online/offline status (a badge within seconds instead of 60 s), the All Servers list, alerts (Step 3b). Then the browser terminal (WebSocket browser ↔ API, commands over the agent's gRPC stream).
+
+## Left to the builder
+
+- Exact `.proto` names and package layout. Where generated Go code lives.
+- How the insert skips duplicates (unnest vs temp table).
+- Disk buffer segment size, offset bookkeeping, fsync policy (within the limits above).
+- Keepalive and recheck intervals within the bounds given. Hub buffer sizes.
+- How the frontend's single live provider is structured, as long as it's one connection per tab and hooks keep their return shapes ([CLAUDE.md](../../../CLAUDE.md) "How a page works").
+
+## Process
+
+- Each step: its own plan → build → review → test on `:5099` → owner restarts `:5000` and tests on the VM → commit message (owner commits) → PHASE3 updated → next step.
+- Documentation of how each piece works goes into [docs/PHASE3.md](../../PHASE3.md) ("How it works" map), so the owner can follow what was built and why.
