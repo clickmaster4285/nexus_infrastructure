@@ -20,7 +20,7 @@ Problems found:
 1. A resent batch is never stored twice.
 2. Samples survive an agent restart or host reboot while the API is down, for up to **24 h** of outage.
 3. Agent ↔ API runs over **one long-lived gRPC stream** that the agent opens. The API can send messages down it (acks now, commands later).
-4. The resource detail page shows new points **about 1 s** after the agent sends them, with no 15 s polling.
+4. The resource detail page shows new points **about 1 s** after the agent sends them, with no 15 s polling. While someone is watching that page, a CPU spike shows on it in **about 2–3 s** (live-only 2 s sampling, Step 4), without storing extra rows.
 5. Built and tested **one step at a time**, in the order below, each step finished and checked before the next starts.
 
 ## Non-goals (this design)
@@ -38,6 +38,7 @@ Problems found:
 - The disk buffer grows without limit or noticeably loads the host (target stays < 1 % CPU, < 30 MB RAM; disk ≤ 50 MB).
 - A browser tab holds more than **one** live connection to the API (browsers allow only 6 per server on plain http).
 - Existing pages or the Step 3a checks stop working.
+- Live 2 s samples end up in `metric_points`, or the 2 s sampler keeps running while nobody is actually looking (background tab, idle page, closed browser).
 - The old agent (0.1.x) needs a **re-enroll** to move to the new version. The key and config on the host must keep working.
 
 ## Constraints
@@ -62,6 +63,7 @@ Problems found:
 - **4. Connect server-streaming for live data, REST stays (chosen).** Live messages come from the same `.proto` toolchain as the agent, typed on both ends, and nothing that works today is rewritten. The owner called it "a good mid point".
 - 5. Connect for every endpoint. A single style everywhere, but every page gets rewritten and retested with no speed or reliability gain for one-shot clicks.
 - gRPC-Web via Envoy: not needed (Connect serves browsers directly). WebRTC: built for audio/video, wrong tool.
+- Peer-to-peer (browser talks to the agent directly): rejected. The agent would have to accept incoming connections (breaks "agent opens no port"). The browser would bypass the API's cookie login, permission checks and the future audit log. Hosts behind NAT/firewalls are often unreachable from the browser, and working around that means STUN/TURN servers. It also doesn't gain speed: agent → API → browser runs over already-open connections and adds only milliseconds. (Owner asked, 2026-12-08.)
 
 One Go library, **Connect (`connectrpc.com/connect`)**, serves both: real gRPC to the agent and the Connect protocol to the browser.
 
@@ -94,6 +96,7 @@ One Go library, **Connect (`connectrpc.com/connect`)**, serves both: real gRPC t
 - `Connect(stream AgentMessage) ↔ stream ServerMessage`: one long-lived stream per agent.
   - Agent → server: `Hello{version}`, `Batch{seq, samples}`, `Inventory{…}`.
   - Server → agent: `Ack{seq, accepted, duplicates}`, plus room for later messages (e.g. config change, commands) without breaking old agents.
+  - Added in Step 4 (new message types, so an agent without them just ignores them): server → agent `SetLive{interval_seconds, ttl_seconds}` (interval 0 = stop); agent → server `LiveSample{samples}` (no `seq`, never acked, never buffered).
 - The key goes in the stream's request headers (`authorization: Bearer <key>`), checked **when the stream opens** with the same lookup as today ([agent_auth.go](../../../backend/core/internal/api/agent_auth.go)). Identity comes from the key only. `resource_id` is never read from messages.
 
 **Behaviour:**
@@ -119,7 +122,27 @@ One Go library, **Connect (`connectrpc.com/connect`)**, serves both: real gRPC t
 - Browser: **one live connection per tab**, owned by one shared provider. The detail page asks it for its resource. Leaving the page ends the subscription.
 - On (re)connect the browser reloads the current values via the existing REST calls, then applies live points. That way nothing is missed during a drop. It reconnects with backoff.
 - Live points update the **1h chart and the current-value cards** on the resource detail page. The 15 s polling for those is removed while the stream is healthy. If the stream is down, polling comes back as a fallback. Other ranges (24h/7d/30d) behave as today.
-- **Done when:** load on the VM (`yes > /dev/null`) shows on the 1h chart in about 1–2 s; DevTools shows one stream per tab and no 15 s metric polls; stopping the API and starting it again → the page recovers by itself with no gap; logged-out request to the stream → rejected.
+
+**Live sampling: 2 s while watched, never stored** (owner's decision, 2026-12-08: option b, refined so idle watchers cost no rows)
+
+The agent runs two samplers side by side:
+
+| | Live sampler | Stored sampler |
+|---|---|---|
+| Runs | only while the API says someone is watching | always (as today) |
+| Interval | 2 s | 15 s |
+| Goes to | `LiveSample` → API in-memory hub → browser stream | disk buffer → `Batch` → `metric_points` |
+| Stored in the DB | **never** | yes (raw 7 d → 1m 90 d → 1h 1 y, unchanged) |
+
+- **Why history stays accurate:** CPU % (and network rates) are computed from counter changes since the previous sample ([metrics.go:81-89](../../../backend/agent/internal/collect/metrics.go#L81-L89)), so each stored 15 s point is the average over its 15 s, not a snapshot. A short spike is averaged into it, not lost. The live sampler keeps **its own** previous counters, so it never shifts the stored points.
+- **Why not store the 2 s points:** 25 series × 30/min = 750 raw rows/min/host instead of 100. Three idle servers left open for 10 h would add ≈ 1.35 M rows for nearly flat lines, and the 1m/1h roll-up averages would barely change.
+- **Who counts as watching (browser):** the resource detail page is open **and** visible (Page Visibility API: a background tab or minimised window sends Unwatch), **and** the user was active in the last 10 min. After 10 min without mouse/keyboard input the page shows "Live paused – click to resume" and sends Unwatch. Leaving the page, closing the tab or a dropped stream also count as Unwatch.
+- **API:** counts watchers per resource. First watcher → `SetLive{2, 60}` to that resource's agent stream; it repeats the message about every 30 s while watchers remain; last watcher gone → `SetLive{0}`. Incoming `LiveSample`s go only to the hub, never to ingest. If the agent isn't connected, nothing is sent; the page shows the 15 s points as usual.
+- **Agent safety net:** if no `SetLive` renewal arrives within `ttl_seconds` (60 s), or the stream drops, the live sampler stops by itself. A host can never be left sampling every 2 s by a crashed API or browser.
+- **Browser chart:** live points are drawn on the 1h chart and the current-value cards like stored ones. On reload the chart shows the stored 15 s history, so the extra 2 s detail is visible only while watching. That is expected.
+- Needs a new agent version (live sampler + `SetLive`). An agent without it keeps working at 15 s, and the page still updates live from stored batches.
+
+- **Done when:** load on the VM (`yes > /dev/null`) shows on the 1h chart in **about 2–3 s** while the page is open; DevTools shows one stream per tab and no 15 s metric polls; **row count in `metric_points` grows at the normal 15 s rate while watching** (no 2 s rows stored); putting the tab in the background or idling 10 min → the agent journal shows the live sampler stopped within ~60 s; killing the API → the agent stops the live sampler within ~60 s by itself; stopping the API and starting it again → the page recovers by itself with no gap; logged-out request to the stream → rejected.
 
 ### Step 5 onward: more live streams, each as its own small design
 
