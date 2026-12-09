@@ -113,12 +113,14 @@ Ordered plan (auth first, then resources): **[docs/PHASE2.md](docs/PHASE2.md)**.
 - [ ] 1 No duplicate metric points (unique index + skip on conflict)
 - [ ] 2 Agent disk buffer (24 h / 50 MB, JSON lines)
 - [ ] 3 Agent ↔ API on a gRPC stream (Connect); retest Step G checks 1–7
-- [ ] 4 Browser live metrics stream (Connect server-streaming); 2 s live-only sampling while watched, never stored
+- [ ] 4 Browser live metrics stream (Connect server-streaming); 2 s live-only sampling while watched on the 1h chart, never stored; read-only update-rate label
+- [ ] 4b `cpu.max` per 15 s so short spikes keep their full height in history (+~4 % rows)
 - [ ] 5+ More live streams (agent status, All Servers, alerts), then browser terminal (WebSocket)
 
 **Step 3b onwards:**
 
 - [ ] Alert rules CRUD + an evaluator worker (threshold rules, dedupe, state changes)
+- [ ] Design with alerts: store 2 s detail automatically during trouble (e.g. CPU > 80 %), with a hard limit — see the live connections design, "Later, with Step 3b alerts"
 - [ ] Alerts API (list, acknowledge, resolve, assign, silence) – swap `useAlerts` / `useAlertRules`
 - [ ] Incidents API – swap `useIncidents`; create an incident from an alert
 - [ ] Every mutation writes an audit event; Audit Logs page reads it
@@ -138,6 +140,6 @@ OpenTelemetry traces/APM · dependency graph and root-cause analysis · anomaly 
 
 ## Next action
 
-**Next:** approve the [live connections design](docs/superpowers/specs/2026-12-07-live-connections-design.md), then build its steps 1–4 one at a time, each tested ([docs/PHASE3.md](docs/PHASE3.md) "Next"). Then **Step 3b**: alert rules + evaluator ("a real host reporting high CPU fires an alert").
+**Next:** approve the [live connections design](docs/superpowers/specs/2026-12-07-live-connections-design.md), then build its steps 1–4b one at a time, each tested ([docs/PHASE3.md](docs/PHASE3.md) "Next"). Then **Step 3b**: alert rules + evaluator ("a real host reporting high CPU fires an alert").
 
 Details: [docs/PHASE3.md](docs/PHASE3.md) · [docs/PHASE2.md](docs/PHASE2.md) · [docs/BACKEND.md](docs/BACKEND.md) · [docs/LOCAL_INFRA.md](docs/LOCAL_INFRA.md).

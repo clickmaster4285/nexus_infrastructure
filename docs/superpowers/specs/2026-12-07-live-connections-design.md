@@ -30,6 +30,7 @@ Problems found:
 - Live streams for anything except one resource's metrics: no status, offline badge, list pages or alerts yet ("more live streams as features need them").
 - HTTPS/TLS (still required before real servers; see Constraints).
 - Windows agent, agent auto-update.
+- A user-selectable live rate (1 s / 2 s / 5 s picker). The page only **shows** the current rate (Step 4). Can be added later if missed.
 
 ## Anti-goals (a failure even if it works)
 
@@ -136,13 +137,33 @@ The agent runs two samplers side by side:
 
 - **Why history stays accurate:** CPU % (and network rates) are computed from counter changes since the previous sample ([metrics.go:81-89](../../../backend/agent/internal/collect/metrics.go#L81-L89)), so each stored 15 s point is the average over its 15 s, not a snapshot. A short spike is averaged into it, not lost. The live sampler keeps **its own** previous counters, so it never shifts the stored points.
 - **Why not store the 2 s points:** 25 series × 30/min = 750 raw rows/min/host instead of 100. Three idle servers left open for 10 h would add ≈ 1.35 M rows for nearly flat lines, and the 1m/1h roll-up averages would barely change.
-- **Who counts as watching (browser):** the resource detail page is open **and** visible (Page Visibility API: a background tab or minimised window sends Unwatch), **and** the user was active in the last 10 min. After 10 min without mouse/keyboard input the page shows "Live paused – click to resume" and sends Unwatch. Leaving the page, closing the tab or a dropped stream also count as Unwatch.
+- **Who counts as watching (browser):** the resource detail page is open **on the 1h range** **and** visible (Page Visibility API: a background tab or minimised window sends Unwatch), **and** the user was active in the last 10 min. The 24h/7d/30d ranges never ask for 2 s sampling: at that zoom 2 s detail can't be seen, so it would be wasted work on the host. Switching from 1h to another range sends Unwatch; switching back sends Watch. (Owner agreed, 2026-12-09.) After 10 min without mouse/keyboard input the page shows "Live paused – click to resume" and sends Unwatch. Leaving the page, closing the tab or a dropped stream also count as Unwatch.
 - **API:** counts watchers per resource. First watcher → `SetLive{2, 60}` to that resource's agent stream; it repeats the message about every 30 s while watchers remain; last watcher gone → `SetLive{0}`. Incoming `LiveSample`s go only to the hub, never to ingest. If the agent isn't connected, nothing is sent; the page shows the 15 s points as usual.
 - **Agent safety net:** if no `SetLive` renewal arrives within `ttl_seconds` (60 s), or the stream drops, the live sampler stops by itself. A host can never be left sampling every 2 s by a crashed API or browser.
 - **Browser chart:** live points are drawn on the 1h chart and the current-value cards like stored ones. On reload the chart shows the stored 15 s history, so the extra 2 s detail is visible only while watching. That is expected.
+- **Update-rate label (read-only):** the chart header shows how often it is updating right now, so the user always knows what they're looking at. The user can't change the rate (no picker; owner's decision 2026-12-09). The label follows what is **actually arriving**, not what was asked for:
+  - `● Live · every 2 s`: live samples are arriving.
+  - `Updating every 15 s`: other ranges, an agent without the live sampler, or the agent not connected.
+  - `Live paused – click to resume`: after 10 min idle.
+  - `Reconnecting…`: the browser stream is down (polling fallback is running).
 - Needs a new agent version (live sampler + `SetLive`). An agent without it keeps working at 15 s, and the page still updates live from stored batches.
 
-- **Done when:** load on the VM (`yes > /dev/null`) shows on the 1h chart in **about 2–3 s** while the page is open; DevTools shows one stream per tab and no 15 s metric polls; **row count in `metric_points` grows at the normal 15 s rate while watching** (no 2 s rows stored); putting the tab in the background or idling 10 min → the agent journal shows the live sampler stopped within ~60 s; killing the API → the agent stops the live sampler within ~60 s by itself; stopping the API and starting it again → the page recovers by itself with no gap; logged-out request to the stream → rejected.
+- **Done when:** load on the VM (`yes > /dev/null`) shows on the 1h chart in **about 2–3 s** while the page is open; DevTools shows one stream per tab and no 15 s metric polls; **row count in `metric_points` grows at the normal 15 s rate while watching** (no 2 s rows stored); putting the tab in the background or idling 10 min → the agent journal shows the live sampler stopped within ~60 s; killing the API → the agent stops the live sampler within ~60 s by itself; stopping the API and starting it again → the page recovers by itself with no gap; logged-out request to the stream → rejected; on 24h/7d/30d the agent journal shows no live sampler; the rate label matches what is happening in each of its four states.
+
+### Step 4b: Keep spike height in history (`cpu.max`)
+
+The problem it fixes: a stored 15 s point is an average, so a 4 s spike to 100% on a 5% server is stored as about 30%. Once nobody is watching (or after a reload) history makes short spikes look smaller than they were. (Owner agreed, 2026-12-09.)
+
+- The agent checks CPU every 2 s **internally**, all the time. These checks are not sent and not stored. It only keeps the highest value it sees.
+- Every 15 s it sends `cpu` (the 15 s average, as today) **plus** `cpu.max` (the highest 2 s value inside those 15 s), then starts over. This is a new series name only; no schema change (the table is narrow, one row per value).
+- DB effect: one extra row per 15 s per host, about +4 % raw rows. The 1m/1h roll-ups already store max per bucket, so a spike keeps its height in 7d/30d charts too.
+- Chart: `cpu.max` is shown as a light line (or band) above the CPU average line. Exact look is the builder's call, following the existing chart style.
+- Can feed Step 3b alerts later ("CPU max above 95 %").
+- **Done when:** on the VM, a short burst (e.g. `timeout 4 yes > /dev/null`) shows near 100 % in `cpu.max` but about 30 % in `cpu` for that 15 s point. After a reload and on the 24h range the spike is still visible at full height. Raw row count grows by about 4 % compared with before.
+
+### Later, with Step 3b alerts: store detail automatically during trouble
+
+Noted here, **not designed or built in this spec**. When CPU goes above a threshold (e.g. 80 %), the agent would store 2 s samples for a few minutes, then go back to 15 s, so incidents can be replayed second by second. It needs a hard limit (e.g. at most 30 min of 2 s detail per hour), or an always-busy server would store 2 s samples all day (about 1 M rows/day). Designed together with the alert rules in Step 3b. (Owner agreed, 2026-12-09.)
 
 ### Step 5 onward: more live streams, each as its own small design
 
