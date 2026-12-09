@@ -110,7 +110,10 @@ const (
 	maxMetricNameLen = 64
 	maxDeviceLen     = 128
 	maxFutureSkew    = 5 * time.Minute
-	maxPointAge      = 7 * 24 * time.Hour
+	// The agent's disk buffer keeps at most 24 h, so nothing older is ever
+	// sent; the 1 h margin covers a late flush. The roll-up refresh windows
+	// (26 h / 27 h) are sized from this, so every accepted point reaches them.
+	maxPointAge = 25 * time.Hour
 )
 
 var metricNamePattern = regexp.MustCompile(`^[a-z0-9._]+$`)
@@ -132,8 +135,10 @@ type metricsRequest struct {
 
 // POST /agent/v1/metrics. The whole request is validated first (any bad
 // name, device or value is a 400); then points outside the accepted time
-// window are dropped and the rest are written with one COPY. The resource
-// always comes from the agent key, never from the body.
+// window are dropped and the rest are inserted at once. Points that already
+// exist (same resource, name, device and time: an agent's resend after a lost
+// reply) are skipped and counted as duplicates. The resource always comes
+// from the agent key, never from the body.
 func handleAgentMetrics(pool *pgxpool.Pool) http.HandlerFunc {
 	q := sqlc.New(pool)
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -172,7 +177,13 @@ func handleAgentMetrics(pool *pgxpool.Pool) http.HandlerFunc {
 		}
 
 		now := time.Now()
-		rows := make([]sqlc.InsertMetricPointsParams, 0, total)
+		points := sqlc.InsertMetricPointsSkipDuplicatesParams{
+			ResourceID: id.ResourceID,
+			Times:      make([]pgtype.Timestamptz, 0, total),
+			Names:      make([]string, 0, total),
+			Devices:    make([]string, 0, total),
+			Vals:       make([]float64, 0, total),
+		}
 		dropped := 0
 		for _, s := range body.Samples {
 			if s.Time.After(now.Add(maxFutureSkew)) || s.Time.Before(now.Add(-maxPointAge)) {
@@ -180,23 +191,27 @@ func handleAgentMetrics(pool *pgxpool.Pool) http.HandlerFunc {
 				continue
 			}
 			for _, v := range s.Values {
-				rows = append(rows, sqlc.InsertMetricPointsParams{
-					Time:       pgtype.Timestamptz{Time: s.Time, Valid: true},
-					ResourceID: id.ResourceID,
-					Name:       v.Name,
-					Device:     v.Device,
-					Value:      v.Value,
-				})
+				points.Times = append(points.Times, pgtype.Timestamptz{Time: s.Time, Valid: true})
+				points.Names = append(points.Names, v.Name)
+				points.Devices = append(points.Devices, v.Device)
+				points.Vals = append(points.Vals, v.Value)
 			}
 		}
-		if len(rows) > 0 {
-			if _, err := q.InsertMetricPoints(r.Context(), rows); err != nil {
+		var inserted int64
+		if len(points.Times) > 0 {
+			n, err := q.InsertMetricPointsSkipDuplicates(r.Context(), points)
+			if err != nil {
 				log.Printf("agent metrics: insert: %v", err)
 				http.Error(w, "could not store metrics", http.StatusInternalServerError)
 				return
 			}
+			inserted = n
 		}
-		writeJSON(w, http.StatusOK, map[string]int{"accepted": len(rows), "dropped": dropped})
+		writeJSON(w, http.StatusOK, map[string]int{
+			"accepted":   int(inserted),
+			"duplicates": len(points.Times) - int(inserted),
+			"dropped":    dropped,
+		})
 	}
 }
 

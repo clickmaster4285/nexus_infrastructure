@@ -11,12 +11,38 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-type InsertMetricPointsParams struct {
-	Time       pgtype.Timestamptz `json:"time"`
-	ResourceID pgtype.UUID        `json:"resource_id"`
-	Name       string             `json:"name"`
-	Device     string             `json:"device"`
-	Value      float64            `json:"value"`
+const insertMetricPointsSkipDuplicates = `-- name: InsertMetricPointsSkipDuplicates :execrows
+INSERT INTO metric_points (time, resource_id, name, device, value)
+SELECT unnest($1::timestamptz[]),
+       $2::uuid,
+       unnest($3::text[]),
+       unnest($4::text[]),
+       unnest($5::float8[])
+ON CONFLICT DO NOTHING
+`
+
+type InsertMetricPointsSkipDuplicatesParams struct {
+	Times      []pgtype.Timestamptz `json:"times"`
+	ResourceID pgtype.UUID          `json:"resource_id"`
+	Names      []string             `json:"names"`
+	Devices    []string             `json:"devices"`
+	Vals       []float64            `json:"vals"`
+}
+
+// Skips rows that already exist (same resource, name, device and time), so
+// an agent's resend after a lost reply never stores a point twice.
+func (q *Queries) InsertMetricPointsSkipDuplicates(ctx context.Context, arg InsertMetricPointsSkipDuplicatesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertMetricPointsSkipDuplicates,
+		arg.Times,
+		arg.ResourceID,
+		arg.Names,
+		arg.Devices,
+		arg.Vals,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const latestMetrics = `-- name: LatestMetrics :many

@@ -292,8 +292,7 @@ So "the API never connects into a server" means **the API never starts** a conne
 
 ## 18. Check-yourself answer: why a key after the token, and why the API ignores any server id the agent sends?
 
-- **Key after token:** the token is a short-lived, shareable *permission to join a site*. The key is the server's own permanent, secret, individually revocable *identity*. See Q12.
-- **Server id never trusted:** anything inside a request body can be typed by anyone holding a key. If the API trusted a `resourceId` in the body, server A could send data "for server B". So the API takes the id **only from its own database**, found via the key (Q14). The agent's word is never used for *who it is*. Only the key is.
+- **Key after token:** the token is a short-lived, shareable *permission to join a site*. The key is the server's own permanent, secret, individually revocable *identity*. See Q12.**Server id never trusted:** anything inside a request body can be typed by anyone holding a key. If the API trusted a `resourceId` in the body, server A could send data "for server B". So the API takes the id **only from its own database**, found via the key (Q14). The agent's word is never used for *who it is*. Only the key is.
 
 ---
 
@@ -305,18 +304,18 @@ Real data from TESTING SERVER (`testserver`, resource `f1a5dc4c…`), 2026-12-07
 
 The agent asks the Linux kernel for its counters (see §2) and turns them into **one sample**: one time plus a list of values. Real sample from 13:18:59, 17 values:
 
-| name | device | value |
-|---|---|---|
-| cpu.usage_pct | | 0.334 |
-| mem.used_pct | | 24.174 |
-| mem.used_bytes / mem.total_bytes | | 416333824 / 1722204160 |
-| disk.used_pct | `/` | 22.622 |
-| disk.used_pct | `/boot` | 5.230 |
-| disk.used_bytes / disk.total_bytes | `/`, `/boot` | … |
-| net.rx_bps / net.tx_bps | `enp1s0` | 329.8 / 1509.8 |
-| load.1 / load.5 / load.15 | | 0.09 / 0.60 / 0.64 |
-| swap.used_pct | | 0 |
-| uptime.seconds | | 14363 |
+| name                               | device           | value                  |
+| ---------------------------------- | ---------------- | ---------------------- |
+| cpu.usage_pct                      |                  | 0.334                  |
+| mem.used_pct                       |                  | 24.174                 |
+| mem.used_bytes / mem.total_bytes   |                  | 416333824 / 1722204160 |
+| disk.used_pct                      | `/`            | 22.622                 |
+| disk.used_pct                      | `/boot`        | 5.230                  |
+| disk.used_bytes / disk.total_bytes | `/`, `/boot` | …                     |
+| net.rx_bps / net.tx_bps            | `enp1s0`       | 329.8 / 1509.8         |
+| load.1 / load.5 / load.15          |                  | 0.09 / 0.60 / 0.64     |
+| swap.used_pct                      |                  | 0                      |
+| uptime.seconds                     |                  | 14363                  |
 
 The sample goes into the agent's in-RAM queue ([buffer.go:20](backend/agent/internal/buffer/buffer.go#L20)).
 
@@ -336,6 +335,7 @@ Content-Type: application/json
       ] }
 ] }
 ```
+
 Shape: [wire.go](backend/agent/internal/wire/wire.go) (`MetricsRequest` → `Sample` → `Value`). Normally one sample per POST; after an outage, many queued samples in one POST (up to 5 000 values).
 
 The API reads the key → finds which agent and which server it belongs to ([agent_auth.go](backend/core/internal/api/agent_auth.go)), never trusting a server id from the body. Reply: `{"accepted": 17, "dropped": 0}`. Only then does the agent remove the sample from its queue.
@@ -351,6 +351,7 @@ time                 resource_id  name           device  value
 13:18:59.127         f1a5dc4c…    disk.used_pct  /boot    5.230
 … 14 more
 ```
+
 4 samples a minute × 17 = 68 rows a minute, about 98 000 a day for this one server.
 
 ### Step 4: every minute, job 1001 makes the 1-minute row (`metric_points_1m`)
@@ -364,6 +365,7 @@ raw metric_points                       metric_points_1m
 10:45:44  50.28                          min  0.27
 10:45:59  50.33                          max 50.33
 ```
+
 4 rows became 1. Definition: [20261203090100_metric_aggregates.sql:8-18](backend/core/migrations/20261203090100_metric_aggregates.sql#L8-L18). The job runs every minute and re-checks the last hour (`start_offset 1 hour`, `end_offset 1 minute`); a minute is only "finished" once it is 1 minute in the past.
 
 ### Step 5: every 30 min, job 1002 makes the 1-hour row (`metric_points_1h`)
@@ -377,30 +379,32 @@ bucket  avg    min   max
 11:00   6.76   0.23  50.47
 12:00   3.67   0.20  50.38
 ```
+
 (227, not 240: a few 15 s readings are missing at 10:16 and 10:48–10:49, when the agent was restarted and re-enrolled.)
 An hour is written for good only after it is 1 hour in the past (`end_offset 1 hour`); until then the chart still sees it, computed live from raw (`materialized_only = false`).
 
 ### Step 6: the chart picks a table ([metrics_query.go:23-40](backend/core/internal/api/metrics_query.go#L23-L40))
 
-| Chart button | Range | Table read |
-|---|---|---|
-| 1h | ≤ 6 h | raw `metric_points` |
-| 24h | ≤ 7 days | `metric_points_1m` |
-| 7d / 30d | longer | `metric_points_1h` |
+| Chart button | Range     | Table read            |
+| ------------ | --------- | --------------------- |
+| 1h           | ≤ 6 h    | raw `metric_points` |
+| 24h          | ≤ 7 days | `metric_points_1m`  |
+| 7d / 30d     | longer    | `metric_points_1h`  |
 
 Charts are capped at about 300 points, so the API groups again if needed (e.g. 24 h of 1-minute rows = 1 440 → grouped into 5-minute points).
 
 ### Step 7: old rows are deleted (once a day)
 
-| Job | Table | Deletes rows older than |
-|---|---|---|
-| 1000 | raw `metric_points` | 7 days |
-| 1003 | `metric_points_1m` | 90 days |
-| 1004 | `metric_points_1h` | 365 days |
+| Job  | Table                 | Deletes rows older than |
+| ---- | --------------------- | ----------------------- |
+| 1000 | raw `metric_points` | 7 days                  |
+| 1003 | `metric_points_1m`  | 90 days                 |
+| 1004 | `metric_points_1h`  | 365 days                |
 
 Deletion is by whole **day boxes** (chunks), not row by row. First real deletion to watch: the 2026-12-02 raw box, gone after 2026-12-10 (to-do in [docs/PHASE3.md](docs/PHASE3.md)).
 
 ### Try it yourself (pgAdmin)
+
 ```sql
 SET TIME ZONE 'Asia/Karachi';
 -- one minute of raw CPU

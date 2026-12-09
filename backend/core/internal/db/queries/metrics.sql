@@ -1,6 +1,13 @@
--- name: InsertMetricPoints :copyfrom
+-- name: InsertMetricPointsSkipDuplicates :execrows
+-- Skips rows that already exist (same resource, name, device and time), so
+-- an agent's resend after a lost reply never stores a point twice.
 INSERT INTO metric_points (time, resource_id, name, device, value)
-VALUES ($1, $2, $3, $4, $5);
+SELECT unnest(sqlc.arg('times')::timestamptz[]),
+       sqlc.arg('resource_id')::uuid,
+       unnest(sqlc.arg('names')::text[]),
+       unnest(sqlc.arg('devices')::text[]),
+       unnest(sqlc.arg('vals')::float8[])
+ON CONFLICT DO NOTHING;
 
 -- name: MetricSeriesRaw :many
 SELECT time_bucket(sqlc.arg('step')::interval, time)::timestamptz AS t,
