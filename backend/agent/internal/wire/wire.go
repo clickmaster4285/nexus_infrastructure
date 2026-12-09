@@ -11,6 +11,8 @@ type Value struct {
 }
 
 type Sample struct {
+	// Whole milliseconds. A resend must carry exactly this value: the API
+	// skips duplicate points by (resource, name, device, time).
 	Time   time.Time `json:"time"`
 	Values []Value   `json:"values"`
 }

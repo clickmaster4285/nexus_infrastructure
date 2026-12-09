@@ -70,8 +70,11 @@ func busyTotal(t cpu.TimesStat) (busy, total float64) {
 
 // Sample reads all metrics. The first call only primes the CPU and network
 // counters, so cpu.usage_pct and net.* are omitted from it.
+// The sample time is cut to whole milliseconds (which also drops Go's
+// monotonic clock reading), so the time written to the disk buffer and
+// resent later is exactly the time first sent: the API spots a resend by it.
 func (c *Collector) Sample(ctx context.Context, now time.Time) wire.Sample {
-	s := wire.Sample{Time: now}
+	s := wire.Sample{Time: now.Truncate(time.Millisecond)}
 	add := func(name, dev string, v float64) {
 		s.Values = append(s.Values, wire.Value{Name: name, Device: dev, Value: v})
 	}
