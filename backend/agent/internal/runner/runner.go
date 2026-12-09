@@ -19,7 +19,7 @@ import (
 
 const (
 	maxBatchValues      = 5000
-	bufferMaxAge        = 10 * time.Minute
+	bufferWarnEvery     = time.Minute
 	inventoryEvery      = time.Hour
 	inventoryCheckEvery = 5 * time.Minute
 	maxBackoff          = 60 * time.Second
@@ -33,6 +33,8 @@ var (
 	backoffFn        = nextBackoff
 	readKey          = config.ReadKey
 	unauthorizedWait = unauthorizedDelay
+	bufferDir        = func() string { return config.Path(config.StateDir + "/buffer") }
+	commitBatch      = func(b *buffer.Buffer, c buffer.Cursor) error { return b.Commit(c) }
 )
 
 // nextBackoff doubles cur (starting at 1 s), capped at 60 s, with +-20 % jitter.
@@ -65,7 +67,55 @@ func run(ctx context.Context, cfg config.Config, c *client.Client, col sampler, 
 	if intervalOverride > 0 {
 		interval = intervalOverride
 	}
-	q := buffer.New(bufferMaxAge)
+	// Samples wait on disk until the API confirms them (24 h / 50 MB). If the
+	// buffer can't be used (disk full, bad permissions), keep reporting live:
+	// each new sample is sent on its own and not retried.
+	q, err := buffer.Open(bufferDir(), buffer.DefaultOptions())
+	if err != nil {
+		log.Printf("buffer unavailable: %v — sending without buffer", err)
+		q = nil
+	} else {
+		defer q.Close()
+	}
+	var lastBufferWarn time.Time
+	bufferWarn := func(now time.Time, err error) {
+		if now.Sub(lastBufferWarn) >= bufferWarnEvery {
+			lastBufferWarn = now
+			log.Printf("buffer unavailable: %v — sending without buffer", err)
+		}
+	}
+	prune := func(now time.Time) {
+		if q == nil {
+			return
+		}
+		n, err := q.Prune(now)
+		if n > 0 {
+			log.Printf("buffer: dropped %d samples (older than 24h or over 50MB)", n)
+		}
+		if err != nil {
+			bufferWarn(now, err)
+		}
+	}
+	// keep stores s; false means it is not buffered and only exists in memory.
+	keep := func(now time.Time, s wire.Sample) bool {
+		if q == nil {
+			return false
+		}
+		if err := q.Push(s); err != nil {
+			bufferWarn(now, err)
+			return false
+		}
+		return true
+	}
+	buffered := func() int {
+		if q == nil {
+			return 0
+		}
+		return q.Len()
+	}
+	if q == nil {
+		lastBufferWarn = time.Now()
+	}
 
 	var (
 		lastInvHash  [32]byte
@@ -127,8 +177,8 @@ func run(ctx context.Context, cfg config.Config, c *client.Client, col sampler, 
 		}
 		if now.Before(nextSend) {
 			// Still backing off: keep sampling so the outage is covered.
-			q.Prune(now)
-			q.Push(col.Sample(ctx, now))
+			prune(now)
+			keep(now, col.Sample(ctx, now))
 			continue
 		}
 		if !haveInv || now.Sub(lastInvCheck) >= inventoryCheckEvery {
@@ -137,11 +187,27 @@ func run(ctx context.Context, cfg config.Config, c *client.Client, col sampler, 
 		}
 
 		// One goroutine: Prune -> Push -> Batch -> send -> Commit.
-		if n := q.Prune(now); n > 0 {
-			log.Printf("buffer: dropped %d samples older than %s", n, bufferMaxAge)
+		prune(now)
+		s := col.Sample(ctx, now)
+		batch := []wire.Sample{s}
+		var cur buffer.Cursor
+		fromBuffer := false
+		if keep(now, s) {
+			if b, bc, berr := q.Batch(maxBatchValues); berr != nil {
+				bufferWarn(now, berr) // send the new sample anyway; it stays buffered and is resent later
+			} else if len(b) > 0 {
+				batch, cur, fromBuffer = b, bc, true
+			}
 		}
-		q.Push(col.Sample(ctx, now))
-		batch := q.Batch(maxBatchValues)
+		commit := func() {
+			if !fromBuffer {
+				return
+			}
+			if err := commitBatch(q, cur); err != nil {
+				// The batch stays unsent on disk and goes again; the API skips duplicates.
+				log.Printf("buffer: could not mark batch as sent: %v", err)
+			}
+		}
 		resp, err := c.SendMetrics(ctx, batch)
 		if errors.Is(err, client.ErrUnauthorized) {
 			// The key file may have been replaced by a re-enroll: switch and retry now.
@@ -154,14 +220,14 @@ func run(ctx context.Context, cfg config.Config, c *client.Client, col sampler, 
 		unauth = errors.Is(err, client.ErrUnauthorized)
 		switch {
 		case err == nil:
-			q.Commit(len(batch))
+			commit()
 			backoff = 0
 			nextSend = time.Time{}
 			if resp.Dropped > 0 {
 				log.Printf("API dropped %d points outside its time window — check this host's clock", resp.Dropped)
 			}
 		case errors.Is(err, client.ErrRejected):
-			q.Commit(len(batch))
+			commit()
 			log.Printf("batch of %d samples rejected and discarded: %v", len(batch), err)
 		case errors.Is(err, client.ErrUnauthorized):
 			log.Printf("agent key rejected (revoked or server deleted) — re-enroll with a new token")
@@ -171,7 +237,7 @@ func run(ctx context.Context, cfg config.Config, c *client.Client, col sampler, 
 				return nil
 			}
 			backoff = backoffFn(backoff)
-			log.Printf("send failed (%d buffered), retrying in %s: %v", q.Len(), backoff.Round(time.Millisecond), err)
+			log.Printf("send failed (%d buffered), retrying in %s: %v", buffered(), backoff.Round(time.Millisecond), err)
 			nextSend = now.Add(backoff)
 		}
 	}
