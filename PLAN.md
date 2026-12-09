@@ -108,9 +108,9 @@ Ordered plan (auth first, then resources): **[docs/PHASE2.md](docs/PHASE2.md)**.
 - [x] Host agent `nexus-agent` (Go, `backend/agent`) + Install Agent dialog + charts + "Agent offline" badge
 - [x] Step 3a-G: installed on VM `testserver`, all 8 "Done when" checks pass (2026-12-07)
 
-**Live connections (before 3b):** [design](docs/superpowers/specs/2026-12-07-live-connections-design.md) (draft, awaiting approval)
+**Live connections (before 3b):** [design](docs/superpowers/specs/2026-12-07-live-connections-design.md) (approved 2026-12-09)
 
-- [ ] 1 No duplicate metric points (unique index + skip on conflict)
+- [x] 1 No duplicate metric points (unique index + skip on conflict; 25 h window) — done 2026-12-09
 - [ ] 2 Agent disk buffer (24 h / 50 MB, JSON lines)
 - [ ] 3 Agent ↔ API on a gRPC stream (Connect); retest Step G checks 1–7
 - [ ] 4 Browser live metrics stream (Connect server-streaming); 2 s live-only sampling while watched on the 1h chart, never stored; read-only update-rate label

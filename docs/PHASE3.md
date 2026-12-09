@@ -186,7 +186,7 @@ Inventory (on start, then hourly or when it changes): hostname, OS name + versio
 | `POST /agent/v1/metrics` | `Bearer agentKey` | Batch: `{samples: [{time, values: [{name, device, value}]}]}` |
 | `PUT /agent/v1/inventory` | `Bearer agentKey` | Inventory snapshot (see above) |
 
-Rules: body ≤ 1 MB; ≤ 5000 values per request; reject points > 5 min in the future or older than 7 days; unknown metric names accepted (stored as-is, names limited to `[a-z0-9._]`, ≤ 64 chars). Every authenticated call updates `agents.last_seen_at` and `resources.last_seen_at` (at most once per 10 s per agent). Versioned path because agents in the field upgrade slowly.
+Rules: body ≤ 1 MB; ≤ 5000 values per request; reject points > 5 min in the future or older than ~~7 days~~ **25 h** (changed 2026-12-09, live connections Step 1: the agent buffer holds ≤ 24 h); unknown metric names accepted (stored as-is, names limited to `[a-z0-9._]`, ≤ 64 chars). Every authenticated call updates `agents.last_seen_at` and `resources.last_seen_at` (at most once per 10 s per agent). Versioned path because agents in the field upgrade slowly.
 
 ### Admin API (cookie auth, like the rest)
 
@@ -279,6 +279,7 @@ browser: resource detail ──GET /api/resources/:id/metrics?names&from&to─�
 | `backend/core/migrations/20261203090000_timescale_metrics.sql` | Turns on TimescaleDB; `metric_points` hypertable; raw retention 7 d |
 | `backend/core/migrations/20261203090100_metric_aggregates.sql` | `metric_points_1m` / `_1h` roll-ups (NO TRANSACTION), retention 90 d / 365 d |
 | `backend/core/migrations/20261203100000_create_agents.sql` | `enrollment_tokens`, `agents` |
+| `backend/core/migrations/20261209090000_metric_points_unique.sql` | Unique index `metric_points_series_key` (no duplicate points); roll-up refresh windows 26 h (1m) / 27 h (1h) so late points reach every chart |
 | `backend/core/internal/db/queries/{enrollment,agents,metrics}.sql` | All SQL; security rules live here too (single-use attach spend, site guards, live-only key lookup) |
 | `backend/core/internal/api/agent_enroll.go` | Enroll decision tree (attach / reuse with proof / back to pending / 409 / new) in one transaction |
 | `backend/core/internal/api/agent_auth.go` | `requireAgent` (Bearer key → agent + resource), last-seen throttle (10 s) |
@@ -298,6 +299,7 @@ browser: resource detail ──GET /api/resources/:id/metrics?names&from&to─�
 - A deleted server's agent gets 401. Re-enrolling that machine creates a new server.
 - "Agent offline" is computed in the browser (no report for > 60 s). The `status` column stays manual until the alert evaluator (Step 3b).
 - Pages with agent-managed servers refresh every 15 s; manual-only pages don't poll.
+- **No duplicate points** (2026-12-09): a point is unique by resource + name + device + time. Ingest inserts with `ON CONFLICT DO NOTHING`, so a resend after a lost reply is skipped; the reply says `{accepted, duplicates, dropped}`. Points older than 25 h are dropped; the roll-ups re-check the last 26 h / 27 h, so anything accepted shows in 24h/7d/30d (within ~1 min / ~30 min).
 
 **How we tested (no tests in the repo, on purpose):** scratch Go tests run with `go test -overlay <json>` from the session scratchpad; DB tests use a `T3-…` throw-away site and clean up after themselves. Test API runs on `:5099` (`PORT=:5099`).
 
@@ -324,10 +326,12 @@ Files on the host: `/etc/nexus-agent/config.yaml` · `/var/lib/nexus-agent/agent
 
 **Next**
 - [ ] **2026-12-11: see retention really delete.** In pgAdmin: `SELECT hypertable_name, range_start FROM timescaledb_information.chunks ORDER BY 1, 2;` → the `metric_points` chunk starting **2026-12-02** must be gone (it passes 7 days on 12-10; the daily job 1000 drops it). If it is still there, check `timescaledb_information.job_stats` for job 1000.
-- [ ] **Before 3b: live connections**, one step at a time, each tested — design: [2026-12-07-live-connections-design.md](superpowers/specs/2026-12-07-live-connections-design.md) (draft, awaiting owner approval). (1) no duplicate metric points (unique index + `ON CONFLICT DO NOTHING`, roll-ups catch late data); (2) agent disk buffer, 24 h / 50 MB, JSON lines; (3) agent ↔ API on one gRPC bidirectional stream (Connect), retest Step G checks 1–7; (4) browser live metrics via Connect server-streaming, REST stays; 2 s live-only sampling while someone watches, never stored, agent stops by itself after 60 s without renewal, 1h range only, read-only update-rate label (decided 2026-12-08/09); (4b) `cpu.max` per 15 s so spikes keep their height in history; (5+) more live streams, then the browser terminal (WebSocket).
+- [ ] **Before 3b: live connections**, one step at a time, each tested — design: [2026-12-07-live-connections-design.md](superpowers/specs/2026-12-07-live-connections-design.md) (approved 2026-12-09). (1) ✅ **done 2026-12-09** ([plan](superpowers/plans/2026-12-09-live-connections-step1-no-duplicates.md)): no duplicate metric points (unique index + `ON CONFLICT DO NOTHING`, roll-ups catch late data); (2) agent disk buffer, 24 h / 50 MB, JSON lines; (3) agent ↔ API on one gRPC bidirectional stream (Connect), retest Step G checks 1–7; (4) browser live metrics via Connect server-streaming, REST stays; 2 s live-only sampling while someone watches, never stored, agent stops by itself after 60 s without renewal, 1h range only, read-only update-rate label (decided 2026-12-08/09); (4b) `cpu.max` per 15 s so spikes keep their height in history; (5+) more live streams, then the browser terminal (WebSocket).
 - [ ] Then **Step 3b:** alert rules + evaluator (PLAN.md Phase 3) — "high CPU fires an alert". Include in its design: store 2 s detail automatically during trouble, with a hard limit (live connections design, "Later, with Step 3b alerts").
 
 **Small issues left on purpose (fix when convenient)**
+- [ ] Charts draw a straight line across time with no data (e.g. VM off Dec 7→9 shows as a long diagonal on 7d). Should leave a gap instead.
+- [ ] TESTING SERVER still shows the dev PC's old network cards (`eno1`, `vnet0`, …) and disk history from before the VM took over (Dec 4–5). Ages out with retention, or delete those rows.
 - [ ] Server Details panel shows `ips`, `macs`, `disks` as raw JSON and labels like "Ips" / "Cpu Cores" — needs nicer formatting / labels.
 - [ ] Seed servers have `source = agent`, so they show "Agent offline" (true, no agent reports for them). Change the seed to `manual` or leave it.
 - [ ] Agent: key file written in place (not temp+rename); `useradd` without `--user-group`; HTTP client follows redirects (could forward the key); systemd has no `StartLimitIntervalSec`; re-running `install-service` doesn't restart the service.
