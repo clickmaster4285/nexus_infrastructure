@@ -286,7 +286,7 @@ browser: resource detail ──GET /api/resources/:id/metrics?names&from&to─�
 | `backend/core/internal/api/agent_ingest.go` | Metrics + inventory ingest, validation, string caps |
 | `backend/core/internal/api/enrollment_tokens.go` | Admin: tokens, agent info / revoke |
 | `backend/core/internal/api/metrics_query.go` | Chart API, source + step choice (`pickMetricSource`) |
-| `backend/agent/` (own Go module) | `cmd/nexus-agent` CLI · `internal/collect` (gopsutil) · `buffer` (10 min) · `client` · `runner` (loop, backoff, 401) · `service` (systemd) · `config` · `wire` (JSON contract) |
+| `backend/agent/` (own Go module) | `cmd/nexus-agent` CLI · `internal/collect` (gopsutil) · `buffer` (disk, 24 h / 50 MB, JSON lines) · `client` · `runner` (loop, backoff, 401) · `service` (systemd) · `config` · `wire` (JSON contract) |
 | `frontend/src/lib/agents-api.ts`, `hooks/useAgents.ts`, `hooks/useMetrics.ts` | API calls + React Query hooks |
 | `frontend/src/components/agents/install-agent-dialog.tsx` | Install Agent dialog |
 | `frontend/src/components/resources/{resource-monitoring,agent-panel}.tsx` | Charts / cards, agent panel |
@@ -300,6 +300,7 @@ browser: resource detail ──GET /api/resources/:id/metrics?names&from&to─�
 - "Agent offline" is computed in the browser (no report for > 60 s). The `status` column stays manual until the alert evaluator (Step 3b).
 - Pages with agent-managed servers refresh every 15 s; manual-only pages don't poll.
 - **No duplicate points** (2026-12-09): a point is unique by resource + name + device + time. Ingest inserts with `ON CONFLICT DO NOTHING`, so a resend after a lost reply is skipped; the reply says `{accepted, duplicates, dropped}`. Points older than 25 h are dropped; the roll-ups re-check the last 26 h / 27 h, so anything accepted shows in 24h/7d/30d (within ~1 min / ~30 min).
+- **Disk buffer** (agent 0.1.2, 2026-12-10): every sample is written to `/var/lib/nexus-agent/buffer/` before it is sent, so an API outage, agent restart or VM reboot loses nothing. Layout: `seg-<n>.jsonl` (one sample per line, times in whole ms), `acked` (`seg-….jsonl 224` = the first 224 lines of that segment are confirmed by the API), `lock` (flock: only one agent per folder). Keeps ≤ 24 h / 50 MB, oldest dropped first. On start the journal says `buffer: N samples pending from previous run`. If the disk fails, the agent keeps sending live without the buffer. Look inside: `sudo sh -c 'ls -la /var/lib/nexus-agent/buffer; tail -n 1 /var/lib/nexus-agent/buffer/seg-*.jsonl; cat /var/lib/nexus-agent/buffer/acked'` (run the glob inside `sudo sh -c`: the folder is not readable by your user).
 
 **How we tested (no tests in the repo, on purpose):** scratch Go tests run with `go test -overlay <json>` from the session scratchpad; DB tests use a `T3-…` throw-away site and clean up after themselves. Test API runs on `:5099` (`PORT=:5099`).
 
@@ -312,7 +313,15 @@ browser: resource detail ──GET /api/resources/:id/metrics?names&from&to─�
 5. On the host: `sudo ./nexus-agent install-service` (creates user `nexus-agent`, copies the binary to `/usr/local/bin`, starts the systemd unit).
 6. Check: `systemctl status nexus-agent` · `journalctl -u nexus-agent -n 20`. The server appears as **Pending approval** → Approve.
 
-Files on the host: `/etc/nexus-agent/config.yaml` · `/var/lib/nexus-agent/agent.key` (0600) · `/var/lib/nexus-agent/state.json`.
+Files on the host: `/etc/nexus-agent/config.yaml` · `/var/lib/nexus-agent/agent.key` (0600) · `/var/lib/nexus-agent/state.json` · `/var/lib/nexus-agent/buffer/` (unsent samples).
+
+**Upgrade the agent** (no re-enroll; key, config and buffer stay):
+```
+cd backend/agent && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags "-X main.version=<x.y.z>" -o nexus-agent ./cmd/nexus-agent
+scp nexus-agent <user>@<host>:~
+ssh -t <user>@<host> 'sudo install -m 0755 ~/nexus-agent /usr/local/bin/nexus-agent && sudo systemctl restart nexus-agent && /usr/local/bin/nexus-agent version'
+```
+Use `ssh -t` for any command with `sudo` (otherwise: `sudo: A terminal is required`).
 **Before any real (non-LAN) server:** put HTTPS in front of the API and drop `--insecure-http`.
 
 ## Progress / to-do
@@ -326,7 +335,7 @@ Files on the host: `/etc/nexus-agent/config.yaml` · `/var/lib/nexus-agent/agent
 
 **Next**
 - [ ] **2026-12-11: see retention really delete.** In pgAdmin: `SELECT hypertable_name, range_start FROM timescaledb_information.chunks ORDER BY 1, 2;` → the `metric_points` chunk starting **2026-12-02** must be gone (it passes 7 days on 12-10; the daily job 1000 drops it). If it is still there, check `timescaledb_information.job_stats` for job 1000.
-- [ ] **Before 3b: live connections**, one step at a time, each tested — design: [2026-12-07-live-connections-design.md](superpowers/specs/2026-12-07-live-connections-design.md) (approved 2026-12-09). (1) ✅ **done 2026-12-09** ([plan](superpowers/plans/2026-12-09-live-connections-step1-no-duplicates.md)): no duplicate metric points (unique index + `ON CONFLICT DO NOTHING`, roll-ups catch late data); (2) agent disk buffer, 24 h / 50 MB, JSON lines; (3) agent ↔ API on one gRPC bidirectional stream (Connect), retest Step G checks 1–7; (4) browser live metrics via Connect server-streaming, REST stays; 2 s live-only sampling while someone watches, never stored, agent stops by itself after 60 s without renewal, 1h range only, read-only update-rate label (decided 2026-12-08/09); (4b) `cpu.max` per 15 s so spikes keep their height in history; (5+) more live streams, then the browser terminal (WebSocket).
+- [ ] **Before 3b: live connections**, one step at a time, each tested — design: [2026-12-07-live-connections-design.md](superpowers/specs/2026-12-07-live-connections-design.md) (approved 2026-12-09). (1) ✅ **done 2026-12-09** ([plan](superpowers/plans/2026-12-09-live-connections-step1-no-duplicates.md)): no duplicate metric points (unique index + `ON CONFLICT DO NOTHING`, roll-ups catch late data); (2) ✅ **done 2026-12-10** ([plan](superpowers/plans/2026-12-09-live-connections-step2-disk-buffer.md)): agent disk buffer, 24 h / 50 MB, JSON lines, agent 0.1.2 on `testserver`. Checked on the VM: readable buffer; agent restart during an API outage (14 pending samples sent); VM reboot during an outage (no gap, longest gap 40 s = VM powered off); memory 16.7 MB, buffer 208 KB; 0 duplicate points; (3) agent ↔ API on one gRPC bidirectional stream (Connect), retest Step G checks 1–7; (4) browser live metrics via Connect server-streaming, REST stays; 2 s live-only sampling while someone watches, never stored, agent stops by itself after 60 s without renewal, 1h range only, read-only update-rate label (decided 2026-12-08/09); (4b) `cpu.max` per 15 s so spikes keep their height in history; (5+) more live streams, then the browser terminal (WebSocket).
 - [ ] Then **Step 3b:** alert rules + evaluator (PLAN.md Phase 3) — "high CPU fires an alert". Include in its design: store 2 s detail automatically during trouble, with a hard limit (live connections design, "Later, with Step 3b alerts").
 
 **Small issues left on purpose (fix when convenient)**
