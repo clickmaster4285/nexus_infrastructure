@@ -3,10 +3,13 @@ package api
 import (
 	"context"
 	"errors"
+	"io"
 	"log"
 	"net/http"
+	"strings"
 
 	"connectrpc.com/connect"
+	"github.com/clickmaster4285/nexus_infrastructure/backend/core/internal/db/sqlc"
 	agentv1 "github.com/clickmaster4285/nexus_infrastructure/backend/proto/gen/nexus/agent/v1"
 	"github.com/clickmaster4285/nexus_infrastructure/backend/proto/gen/nexus/agent/v1/agentv1connect"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -14,7 +17,6 @@ import (
 
 // agentService serves nexus.agent.v1.AgentService (gRPC) to host agents.
 // It calls the same functions as the REST handlers; only the wire differs.
-// Connect (the stream) is still the generated "Unimplemented" stub.
 type agentService struct {
 	agentv1connect.UnimplementedAgentServiceHandler
 	pool *pgxpool.Pool
@@ -51,6 +53,51 @@ func (s *agentService) Enroll(ctx context.Context, req *connect.Request[agentv1.
 		ResourceId:      out.ResourceID,
 		IntervalSeconds: int32(out.IntervalSeconds),
 	}), nil
+}
+
+// Connect: one long-lived stream per agent. The agent is identified once,
+// when the stream opens, by "authorization: Bearer <key>" in the request
+// headers; never by anything inside a message. Every message counts as a
+// sign of life (last_seen_at, throttled to once per 10 s).
+func (s *agentService) Connect(ctx context.Context, stream *connect.BidiStream[agentv1.AgentMessage, agentv1.ServerMessage]) error {
+	q := sqlc.New(s.pool)
+	key, ok := strings.CutPrefix(stream.RequestHeader().Get("Authorization"), "Bearer ")
+	if !ok {
+		return connect.NewError(connect.CodeUnauthenticated, errAgentUnauthorized)
+	}
+	id, err := authAgentKey(ctx, q, key)
+	if errors.Is(err, errAgentUnauthorized) {
+		return connect.NewError(connect.CodeUnauthenticated, errAgentUnauthorized)
+	}
+	if err != nil {
+		// A database problem, not the agent's fault: it keeps its data and retries.
+		log.Printf("agent stream: auth: %v", err)
+		return connect.NewError(connect.CodeUnavailable, errors.New("try again later"))
+	}
+	touchAgent(ctx, q, id)
+
+	for {
+		msg, err := stream.Receive()
+		if errors.Is(err, io.EOF) {
+			log.Printf("agent stream: %s closed by the agent", id.AgentID)
+			return nil
+		}
+		if err != nil {
+			// Agent gone, message over 1 MiB, or server shutting down.
+			log.Printf("agent stream: %s ended: %v", id.AgentID, err)
+			return err
+		}
+		touchAgent(ctx, q, id)
+
+		switch m := msg.GetMsg().(type) {
+		case *agentv1.AgentMessage_Hello:
+			log.Printf("agent stream: %s connected (resource %s, version %q)",
+				id.AgentID, id.ResourceID, cleanString(m.Hello.GetVersion(), maxStringLen))
+		default:
+			// Batch and Inventory: next piece. Unknown kinds (a newer agent)
+			// are ignored, as the contract promises.
+		}
+	}
 }
 
 // enrollConnectError maps enroll's errors to gRPC codes, keeping the same
