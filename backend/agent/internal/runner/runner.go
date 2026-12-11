@@ -1,4 +1,12 @@
-// Package runner is the agent's collect/send loop.
+// Package runner is the agent's collect/send loop. Two goroutines:
+//
+//   - the sampler takes a sample every interval and writes it to the disk
+//     buffer, in every state (connected, backing off, unauthorized);
+//   - the sender keeps one gRPC stream to the core and drains the buffer:
+//     batch → wait for its Ack → commit → next batch at once.
+//
+// A batch leaves the buffer only after its Ack (resends are harmless: the
+// core skips duplicates). Batches go in buffer order, one in flight.
 package runner
 
 import (
@@ -6,8 +14,11 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"math/rand"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/clickmaster4285/nexus_infrastructure/backend/agent/internal/buffer"
@@ -15,16 +26,19 @@ import (
 	"github.com/clickmaster4285/nexus_infrastructure/backend/agent/internal/collect"
 	"github.com/clickmaster4285/nexus_infrastructure/backend/agent/internal/config"
 	"github.com/clickmaster4285/nexus_infrastructure/backend/agent/internal/wire"
+	agentv1 "github.com/clickmaster4285/nexus_infrastructure/backend/proto/gen/nexus/agent/v1"
 )
 
 const (
 	maxBatchValues      = 5000
+	maxUnbuffered       = 40 // samples kept in memory while the disk buffer can't take them
 	bufferWarnEvery     = time.Minute
 	inventoryEvery      = time.Hour
 	inventoryCheckEvery = 5 * time.Minute
 	maxBackoff          = 60 * time.Second
 	defaultIntervalS    = 15
 	unauthorizedDelay   = 60 * time.Second
+	ackTimeoutDefault   = 30 * time.Second
 )
 
 // Test hooks.
@@ -34,8 +48,11 @@ var (
 	readKey          = config.ReadKey
 	unauthorizedWait = unauthorizedDelay
 	bufferDir        = func() string { return config.Path(config.StateDir + "/buffer") }
-	commitBatch      = func(b *buffer.Buffer, c buffer.Cursor) error { return b.Commit(c) }
+	ackTimeout       = ackTimeoutDefault
+	pushSample       = func(q *buffer.Buffer, s wire.Sample) error { return q.Push(s) }
 )
+
+var errAckTimeout = errors.New("no ack from the core")
 
 // nextBackoff doubles cur (starting at 1 s), capped at 60 s, with +-20 % jitter.
 func nextBackoff(cur time.Duration) time.Duration {
@@ -56,10 +73,31 @@ type sampler interface {
 // Run collects and sends until ctx is cancelled. It never returns an error
 // for transient or auth failures; it keeps retrying.
 func Run(ctx context.Context, cfg config.Config, c *client.Client, col *collect.Collector, version string) error {
-	return run(ctx, cfg, c, col, func(ctx context.Context) wire.Inventory { return collect.Inventory(ctx, version) })
+	inv := func(ctx context.Context) wire.Inventory { return collect.Inventory(ctx, version) }
+	return newAgent(cfg, c, col, inv, version).run(ctx)
 }
 
-func run(ctx context.Context, cfg config.Config, c *client.Client, col sampler, inv func(context.Context) wire.Inventory) error {
+type agent struct {
+	c        *client.Client
+	col      sampler
+	inv      func(context.Context) wire.Inventory
+	version  string
+	interval time.Duration
+
+	q    atomic.Pointer[buffer.Buffer] // nil while the disk buffer is unavailable
+	wake chan struct{}                 // sampler → sender: "something new to send"
+
+	mu         sync.Mutex
+	unbuffered []wire.Sample // samples the disk buffer refused, oldest first
+	unbufBase  uint64        // id of unbuffered[0]; ids only grow
+	lastWarn   time.Time
+
+	// sender goroutine only
+	invHash [32]byte
+	invSent time.Time
+}
+
+func newAgent(cfg config.Config, c *client.Client, col sampler, inv func(context.Context) wire.Inventory, version string) *agent {
 	interval := time.Duration(cfg.IntervalSeconds) * time.Second
 	if interval <= 0 {
 		interval = defaultIntervalS * time.Second
@@ -67,178 +105,315 @@ func run(ctx context.Context, cfg config.Config, c *client.Client, col sampler, 
 	if intervalOverride > 0 {
 		interval = intervalOverride
 	}
-	// Samples wait on disk until the API confirms them (24 h / 50 MB). If the
-	// buffer can't be used (disk full, bad permissions), keep reporting live:
-	// each new sample is sent on its own and not retried.
-	q, err := buffer.Open(bufferDir(), buffer.DefaultOptions())
-	if err != nil {
-		log.Printf("buffer unavailable: %v — sending without buffer", err)
-		q = nil
+	return &agent{c: c, col: col, inv: inv, version: version, interval: interval, wake: make(chan struct{}, 1)}
+}
+
+func (a *agent) run(ctx context.Context) error {
+	// Samples wait on disk until the core acks them (24 h / 50 MB).
+	if q, err := buffer.Open(bufferDir(), buffer.DefaultOptions()); err != nil {
+		a.warn(time.Now(), fmt.Errorf("buffer unavailable: %w — keeping at most %d samples in memory", err, maxUnbuffered))
 	} else {
-		defer q.Close()
+		a.q.Store(q)
 	}
-	var lastBufferWarn time.Time
-	bufferWarn := func(now time.Time, err error) {
-		if now.Sub(lastBufferWarn) >= bufferWarnEvery {
-			lastBufferWarn = now
-			log.Printf("buffer unavailable: %v — sending without buffer", err)
-		}
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		a.sender(ctx)
+	}()
+	a.sampler(ctx)
+	wg.Wait()
+	if q := a.q.Load(); q != nil {
+		q.Close()
 	}
-	prune := func(now time.Time) {
-		if q == nil {
+	return nil
+}
+
+// warn logs buffer problems at most once per bufferWarnEvery.
+func (a *agent) warn(now time.Time, err error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if now.Sub(a.lastWarn) >= bufferWarnEvery {
+		a.lastWarn = now
+		log.Print(err)
+	}
+}
+
+// signal wakes the sender without ever blocking the sampler.
+func (a *agent) signal() {
+	select {
+	case a.wake <- struct{}{}:
+	default:
+	}
+}
+
+// pending is the number of samples not yet acked.
+func (a *agent) pending() int {
+	n := 0
+	if q := a.q.Load(); q != nil {
+		n = q.Len()
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return n + len(a.unbuffered)
+}
+
+// --- sampler ---
+
+func (a *agent) sampler(ctx context.Context) {
+	t := time.NewTicker(a.interval)
+	defer t.Stop()
+	for {
+		a.sampleOnce(ctx, time.Now())
+		select {
+		case <-ctx.Done():
 			return
+		case <-t.C:
 		}
+	}
+}
+
+// sampleOnce: Prune → Sample → Push. A sample the disk can't take is kept in
+// memory (at most maxUnbuffered, oldest dropped) and still sent.
+func (a *agent) sampleOnce(ctx context.Context, now time.Time) {
+	q := a.q.Load()
+	if q != nil {
 		n, err := q.Prune(now)
 		if n > 0 {
 			log.Printf("buffer: dropped %d samples (older than 24h or over 50MB)", n)
 		}
 		if err != nil {
-			bufferWarn(now, err)
+			a.warn(now, fmt.Errorf("buffer: prune: %w", err))
 		}
 	}
-	// keep stores s; false means it is not buffered and only exists in memory.
-	keep := func(now time.Time, s wire.Sample) bool {
-		if q == nil {
-			return false
-		}
-		if err := q.Push(s); err != nil {
-			bufferWarn(now, err)
-			return false
-		}
-		return true
-	}
-	buffered := func() int {
-		if q == nil {
-			return 0
-		}
-		return q.Len()
-	}
-	if q == nil {
-		lastBufferWarn = time.Now()
-	}
-
-	var (
-		lastInvHash  [32]byte
-		lastInvSent  time.Time
-		haveInv      bool
-		lastInvCheck time.Time
-		nextSend     time.Time
-		unauth       bool
-		backoff      time.Duration
-	)
-
-	// sendInventory always sends the full inventory (PUT replaces hostname/ip).
-	// It re-sends when the JSON hash changed or an hour has passed.
-	sendInventory := func(now time.Time) {
-		v := inv(ctx)
-		b, _ := json.Marshal(v)
-		h := sha256.Sum256(b)
-		if haveInv && h == lastInvHash && now.Sub(lastInvSent) < inventoryEvery {
+	s := a.col.Sample(ctx, now)
+	if q != nil {
+		err := pushSample(q, s)
+		if err == nil {
+			a.signal()
 			return
 		}
-		err := c.PutInventory(ctx, v)
-		switch {
-		case err == nil:
-			lastInvHash, lastInvSent, haveInv = h, now, true
-		case errors.Is(err, client.ErrRejected):
-			// Server will not take this inventory; do not hammer it.
-			log.Printf("inventory rejected: %v", err)
-			lastInvHash, lastInvSent, haveInv = h, now, true
-		case errors.Is(err, client.ErrUnauthorized):
-			log.Printf("agent key rejected (revoked or server deleted) — re-enroll with a new token")
-		default:
-			log.Printf("inventory send failed: %v", err)
-		}
+		a.warn(now, fmt.Errorf("buffer: could not store sample: %w — keeping it in memory", err))
 	}
+	a.mu.Lock()
+	a.unbuffered = append(a.unbuffered, s)
+	if over := len(a.unbuffered) - maxUnbuffered; over > 0 {
+		a.unbuffered = a.unbuffered[over:]
+		a.unbufBase += uint64(over)
+	}
+	a.mu.Unlock()
+	a.signal()
+}
 
-	t := time.NewTicker(interval)
-	defer t.Stop()
-	first := true
+// --- sender ---
+
+func (a *agent) sender(ctx context.Context) {
+	var backoff time.Duration
 	for {
-		if !first {
-			select {
-			case <-ctx.Done():
-				return nil
-			case <-t.C:
-			}
-		}
-		first = false
+		err := a.session(ctx, &backoff)
 		if ctx.Err() != nil {
-			return nil
+			return
 		}
-		now := time.Now()
-		if unauth && now.Before(nextSend) {
-			// A re-enroll may have written a new key while we wait: use it at once.
-			if k, kerr := readKey(); kerr == nil && k != "" && k != c.Key {
-				log.Printf("agent key file changed; retrying with the new key")
-				c.Key = k
-				nextSend = time.Time{}
-			}
-		}
-		if now.Before(nextSend) {
-			// Still backing off: keep sampling so the outage is covered.
-			prune(now)
-			keep(now, col.Sample(ctx, now))
+		if errors.Is(err, client.ErrUnauthorized) {
+			log.Printf("agent key rejected (revoked or server deleted) — re-enroll with a new token")
+			sleep(ctx, unauthorizedWait)
 			continue
 		}
-		if !haveInv || now.Sub(lastInvCheck) >= inventoryCheckEvery {
-			lastInvCheck = now
-			sendInventory(now)
-		}
+		backoff = backoffFn(backoff)
+		log.Printf("stream ended (%d samples waiting), reconnecting in %s: %v", a.pending(), backoff.Round(time.Millisecond), err)
+		sleep(ctx, backoff)
+	}
+}
 
-		// One goroutine: Prune -> Push -> Batch -> send -> Commit.
-		prune(now)
-		s := col.Sample(ctx, now)
-		batch := []wire.Sample{s}
-		var cur buffer.Cursor
-		fromBuffer := false
-		if keep(now, s) {
-			if b, bc, berr := q.Batch(maxBatchValues); berr != nil {
-				bufferWarn(now, berr) // send the new sample anyway; it stays buffered and is resent later
-			} else if len(b) > 0 {
-				batch, cur, fromBuffer = b, bc, true
+func sleep(ctx context.Context, d time.Duration) {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+	case <-t.C:
+	}
+}
+
+// batch is what one Batch message carries and how to commit it after its ack.
+type batch struct {
+	samples   []wire.Sample
+	q         *buffer.Buffer // the buffer the cursor belongs to (nil: none)
+	cur       buffer.Cursor
+	unbufUpTo uint64 // unbuffered samples with id < unbufUpTo are in this batch
+}
+
+// nextBatch: the oldest buffered samples, then in-memory ones if they fit.
+func (a *agent) nextBatch() batch {
+	var b batch
+	values := 0
+	if q := a.q.Load(); q != nil {
+		s, cur, err := q.Batch(maxBatchValues)
+		if err != nil {
+			a.warn(time.Now(), fmt.Errorf("buffer: read: %w", err))
+		} else {
+			b.samples, b.q, b.cur = s, q, cur
+			for _, x := range s {
+				values += len(x.Values)
 			}
-		}
-		commit := func() {
-			if !fromBuffer {
-				return
-			}
-			if err := commitBatch(q, cur); err != nil {
-				// The batch stays unsent on disk and goes again; the API skips duplicates.
-				log.Printf("buffer: could not mark batch as sent: %v", err)
-			}
-		}
-		resp, err := c.SendMetrics(ctx, batch)
-		if errors.Is(err, client.ErrUnauthorized) {
-			// The key file may have been replaced by a re-enroll: switch and retry now.
-			if k, kerr := readKey(); kerr == nil && k != "" && k != c.Key {
-				log.Printf("agent key file changed; retrying with the new key")
-				c.Key = k
-				resp, err = c.SendMetrics(ctx, batch)
-			}
-		}
-		unauth = errors.Is(err, client.ErrUnauthorized)
-		switch {
-		case err == nil:
-			commit()
-			backoff = 0
-			nextSend = time.Time{}
-			if resp.Dropped > 0 {
-				log.Printf("API dropped %d points outside its time window — check this host's clock", resp.Dropped)
-			}
-		case errors.Is(err, client.ErrRejected):
-			commit()
-			log.Printf("batch of %d samples rejected and discarded: %v", len(batch), err)
-		case errors.Is(err, client.ErrUnauthorized):
-			log.Printf("agent key rejected (revoked or server deleted) — re-enroll with a new token")
-			nextSend = now.Add(unauthorizedWait)
-		default:
-			if ctx.Err() != nil {
-				return nil
-			}
-			backoff = backoffFn(backoff)
-			log.Printf("send failed (%d buffered), retrying in %s: %v", buffered(), backoff.Round(time.Millisecond), err)
-			nextSend = now.Add(backoff)
 		}
 	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	b.unbufUpTo = a.unbufBase
+	for _, s := range a.unbuffered {
+		if len(b.samples) > 0 && values+len(s.Values) > maxBatchValues {
+			break
+		}
+		b.samples = append(b.samples, s)
+		values += len(s.Values)
+		b.unbufUpTo++
+	}
+	return b
+}
+
+// commit removes an acked batch: the buffer cursor, then the in-memory part.
+func (a *agent) commit(b batch) {
+	if b.q != nil {
+		if err := b.q.Commit(b.cur); err != nil {
+			// The batch stays on disk and goes again; the core skips duplicates.
+			log.Printf("buffer: could not mark batch as sent: %v", err)
+		}
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if b.unbufUpTo > a.unbufBase {
+		n := min(b.unbufUpTo-a.unbufBase, uint64(len(a.unbuffered)))
+		a.unbuffered = a.unbuffered[n:]
+		a.unbufBase += n
+	}
+}
+
+func batchMsg(seq uint64, samples []wire.Sample) *agentv1.AgentMessage {
+	ps := make([]*agentv1.Sample, len(samples))
+	for i, s := range samples {
+		ps[i] = wire.SampleToProto(s)
+	}
+	return &agentv1.AgentMessage{Msg: &agentv1.AgentMessage_Batch{Batch: &agentv1.Batch{Seq: seq, Samples: ps}}}
+}
+
+// session is one stream: Hello, Inventory, then batches back to back until
+// the buffer is empty, then wait for new samples. It returns when the stream
+// ends; whatever wasn't acked stays buffered for the next session.
+func (a *agent) session(ctx context.Context, backoff *time.Duration) error {
+	st := a.c.Open(ctx)
+	defer st.Close()
+
+	msgs := make(chan *agentv1.ServerMessage)
+	recvErr := make(chan error, 1)
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		for {
+			m, err := st.Receive()
+			if err != nil {
+				recvErr <- err
+				return
+			}
+			select {
+			case msgs <- m:
+			case <-done:
+				return
+			}
+		}
+	}()
+	// A failed Send usually means the core ended the stream; Receive has the reason.
+	sendErr := func(err error) error {
+		select {
+		case rerr := <-recvErr:
+			return rerr
+		case <-time.After(5 * time.Second):
+			return err
+		}
+	}
+
+	hello := &agentv1.AgentMessage{Msg: &agentv1.AgentMessage_Hello{Hello: &agentv1.Hello{Version: a.version}}}
+	if err := st.Send(hello); err != nil {
+		return sendErr(err)
+	}
+	if err := a.sendInventory(ctx, st, true); err != nil {
+		return sendErr(err)
+	}
+
+	invCheck := time.NewTicker(inventoryCheckEvery)
+	defer invCheck.Stop()
+	var seq uint64
+	for {
+		b := a.nextBatch()
+		if len(b.samples) == 0 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case err := <-recvErr:
+				return err
+			case <-msgs: // nothing is expected while idle
+			case <-a.wake:
+			case <-invCheck.C:
+				if err := a.sendInventory(ctx, st, false); err != nil {
+					return sendErr(err)
+				}
+			}
+			continue
+		}
+		seq++
+		if err := st.Send(batchMsg(seq, b.samples)); err != nil {
+			return sendErr(err)
+		}
+		ack, err := waitAck(ctx, seq, msgs, recvErr)
+		if err != nil {
+			return err
+		}
+		a.commit(b)
+		*backoff = 0
+		switch {
+		case ack.GetRejected():
+			log.Printf("batch of %d samples rejected and discarded: %s", len(b.samples), ack.GetReason())
+		case ack.GetDropped() > 0:
+			log.Printf("core dropped %d points outside its time window — check this host's clock", ack.GetDropped())
+		}
+	}
+}
+
+// waitAck waits for the Ack of seq. No ack within ackTimeout ends the stream
+// (the deferred Close unblocks the receiver); the batch is resent later.
+func waitAck(ctx context.Context, seq uint64, msgs <-chan *agentv1.ServerMessage, recvErr <-chan error) (*agentv1.Ack, error) {
+	t := time.NewTimer(ackTimeout)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case err := <-recvErr:
+			return nil, err
+		case <-t.C:
+			return nil, fmt.Errorf("%w for batch %d within %s", errAckTimeout, seq, ackTimeout)
+		case m := <-msgs:
+			if ack := m.GetAck(); ack != nil && ack.GetSeq() == seq {
+				return ack, nil
+			}
+		}
+	}
+}
+
+// sendInventory sends the full inventory: always on a new stream (force),
+// otherwise when it changed or an hour has passed. No ack: a lost one is
+// simply sent again on the next stream.
+func (a *agent) sendInventory(ctx context.Context, st *client.Stream, force bool) error {
+	v := a.inv(ctx)
+	j, _ := json.Marshal(v)
+	h := sha256.Sum256(j)
+	now := time.Now()
+	if !force && h == a.invHash && now.Sub(a.invSent) < inventoryEvery {
+		return nil
+	}
+	msg := &agentv1.AgentMessage{Msg: &agentv1.AgentMessage_Inventory{Inventory: wire.InventoryToProto(v)}}
+	if err := st.Send(msg); err != nil {
+		return err
+	}
+	a.invHash, a.invSent = h, now
+	return nil
 }
