@@ -27,6 +27,7 @@ import (
 	"github.com/clickmaster4285/nexus_infrastructure/backend/agent/internal/config"
 	"github.com/clickmaster4285/nexus_infrastructure/backend/agent/internal/wire"
 	agentv1 "github.com/clickmaster4285/nexus_infrastructure/backend/proto/gen/nexus/agent/v1"
+	"google.golang.org/protobuf/proto"
 )
 
 const (
@@ -50,6 +51,8 @@ var (
 	bufferDir        = func() string { return config.Path(config.StateDir + "/buffer") }
 	ackTimeout       = ackTimeoutDefault
 	pushSample       = func(q *buffer.Buffer, s wire.Sample) error { return q.Push(s) }
+	bufferRetryEvery = 60 * time.Second
+	maxBatchBytes    = 900_000 // encoded AgentMessage; the core reads at most 1 MiB
 )
 
 var errAckTimeout = errors.New("no ack from the core")
@@ -163,8 +166,20 @@ func (a *agent) pending() int {
 func (a *agent) sampler(ctx context.Context) {
 	t := time.NewTicker(a.interval)
 	defer t.Stop()
+	lastOpen := time.Now() // run tried once already
 	for {
-		a.sampleOnce(ctx, time.Now())
+		now := time.Now()
+		if a.q.Load() == nil && now.Sub(lastOpen) >= bufferRetryEvery {
+			// A full disk or wrong permissions may have been fixed meanwhile.
+			lastOpen = now
+			if q, err := buffer.Open(bufferDir(), buffer.DefaultOptions()); err == nil {
+				log.Printf("buffer available again: new samples are kept on disk")
+				a.q.Store(q)
+			} else {
+				a.warn(now, fmt.Errorf("buffer still unavailable: %w", err))
+			}
+		}
+		a.sampleOnce(ctx, now)
 		select {
 		case <-ctx.Done():
 			return
@@ -266,12 +281,13 @@ type batch struct {
 	unbufUpTo uint64 // unbuffered samples with id < unbufUpTo are in this batch
 }
 
-// nextBatch: the oldest buffered samples, then in-memory ones if they fit.
-func (a *agent) nextBatch() batch {
+// nextBatch: the oldest buffered samples, then in-memory ones, up to
+// maxValues values (always at least one sample when any is waiting).
+func (a *agent) nextBatch(maxValues int) batch {
 	var b batch
 	values := 0
 	if q := a.q.Load(); q != nil {
-		s, cur, err := q.Batch(maxBatchValues)
+		s, cur, err := q.Batch(maxValues)
 		if err != nil {
 			a.warn(time.Now(), fmt.Errorf("buffer: read: %w", err))
 		} else {
@@ -285,7 +301,7 @@ func (a *agent) nextBatch() batch {
 	defer a.mu.Unlock()
 	b.unbufUpTo = a.unbufBase
 	for _, s := range a.unbuffered {
-		if len(b.samples) > 0 && values+len(s.Values) > maxBatchValues {
+		if len(b.samples) > 0 && values+len(s.Values) > maxValues {
 			break
 		}
 		b.samples = append(b.samples, s)
@@ -293,6 +309,30 @@ func (a *agent) nextBatch() batch {
 		b.unbufUpTo++
 	}
 	return b
+}
+
+// nextFit is nextBatch made small enough: the value limit is halved until
+// the encoded message is at most maxBatchBytes (the core refuses over 1 MiB,
+// and a refused batch would be resent forever). A single sample that can
+// never fit is discarded and logged. msg is nil when nothing is waiting.
+func (a *agent) nextFit(seq uint64) (batch, *agentv1.AgentMessage) {
+	for limit := maxBatchValues; ; limit = max(limit/2, 1) {
+		b := a.nextBatch(limit)
+		if len(b.samples) == 0 {
+			return b, nil
+		}
+		msg := batchMsg(seq, b.samples)
+		size := proto.Size(msg)
+		if size <= maxBatchBytes {
+			return b, msg
+		}
+		if len(b.samples) == 1 {
+			log.Printf("sample with %d values is %d bytes, over the %d byte limit: discarded",
+				len(b.samples[0].Values), size, maxBatchBytes)
+			a.commit(b)
+			return batch{}, nil // the next sample tick wakes the sender again
+		}
+	}
 }
 
 // commit removes an acked batch: the buffer cursor, then the in-memory part.
@@ -367,8 +407,8 @@ func (a *agent) session(ctx context.Context, backoff *time.Duration) error {
 	defer invCheck.Stop()
 	var seq uint64
 	for {
-		b := a.nextBatch()
-		if len(b.samples) == 0 {
+		b, msg := a.nextFit(seq + 1)
+		if msg == nil {
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
@@ -384,7 +424,7 @@ func (a *agent) session(ctx context.Context, backoff *time.Duration) error {
 			continue
 		}
 		seq++
-		if err := st.Send(batchMsg(seq, b.samples)); err != nil {
+		if err := st.Send(msg); err != nil {
 			return sendErr(err)
 		}
 		ack, err := waitAck(ctx, seq, msgs, recvErr)

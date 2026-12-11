@@ -1,5 +1,6 @@
-// Package wire holds the JSON types exchanged with the Nexus core
-// (/agent/v1/*). Tags mirror backend/core/internal/api.
+// Package wire holds the agent's own data types. Samples are stored in the
+// disk buffer as this JSON (one line each); proto.go converts them to the
+// gRPC messages sent to the core.
 package wire
 
 import "time"
@@ -15,15 +16,6 @@ type Sample struct {
 	// skips duplicate points by (resource, name, device, time).
 	Time   time.Time `json:"time"`
 	Values []Value   `json:"values"`
-}
-
-type MetricsRequest struct {
-	Samples []Sample `json:"samples"`
-}
-
-type MetricsResponse struct {
-	Accepted int `json:"accepted"`
-	Dropped  int `json:"dropped"`
 }
 
 type Disk struct {
