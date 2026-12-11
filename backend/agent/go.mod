@@ -3,6 +3,7 @@ module github.com/clickmaster4285/nexus_infrastructure/backend/agent
 go 1.27.4
 
 require (
+	connectrpc.com/connect v1.21.1
 	github.com/clickmaster4285/nexus_infrastructure/backend/proto v0.0.0-00010101000000-000000000000
 	github.com/shirou/gopsutil/v4 v4.26.11
 	gopkg.in/yaml.v3 v3.0.1
