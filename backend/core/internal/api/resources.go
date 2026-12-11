@@ -442,6 +442,7 @@ func handleDeleteResource(pool *pgxpool.Pool) http.HandlerFunc {
 			http.Error(w, "resource not found", http.StatusNotFound)
 			return
 		}
+		agentStreams.closeResource(id.String()) // its agent's gRPC stream ends now
 		w.WriteHeader(http.StatusNoContent)
 	}
 }

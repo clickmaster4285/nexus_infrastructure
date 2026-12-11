@@ -307,6 +307,7 @@ func handleRevokeResourceAgent(pool *pgxpool.Pool) http.HandlerFunc {
 			http.Error(w, "could not revoke agent", http.StatusInternalServerError)
 			return
 		}
+		agentStreams.closeResource(id.String()) // its open gRPC stream ends now
 		w.WriteHeader(http.StatusNoContent)
 	}
 }

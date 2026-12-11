@@ -123,7 +123,13 @@ func enroll(ctx context.Context, pool *pgxpool.Pool, body enrollRequest) (enroll
 	if err != nil && !errors.As(err, &ee) && isUniqueViolation(err) {
 		return enrollResponse{}, enrollFail(http.StatusConflict, "this machine is already enrolled")
 	}
-	return out, err
+	if err != nil {
+		return enrollResponse{}, err
+	}
+	// Committed: the resource's old key was revoked in the transaction, so a
+	// stream still open with it ends now. The new key isn't connected yet.
+	agentStreams.closeResource(out.ResourceID)
+	return out, nil
 }
 
 // enrollInTx runs the whole decision, in the order of the Phase 3 plan.

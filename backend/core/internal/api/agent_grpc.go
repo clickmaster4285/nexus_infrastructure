@@ -64,29 +64,64 @@ func (s *agentService) Connect(ctx context.Context, stream *connect.BidiStream[a
 	q := sqlc.New(s.pool)
 	key, ok := strings.CutPrefix(stream.RequestHeader().Get("Authorization"), "Bearer ")
 	if !ok {
-		return connect.NewError(connect.CodeUnauthenticated, errAgentUnauthorized)
+		key = "" // not a Bearer header: authAgentKey refuses an empty key
 	}
-	id, err := authAgentKey(ctx, q, key)
-	if errors.Is(err, errAgentUnauthorized) {
-		return connect.NewError(connect.CodeUnauthenticated, errAgentUnauthorized)
-	}
+	id, err := streamAuth(ctx, q, key)
 	if err != nil {
-		// A database problem, not the agent's fault: it keeps its data and retries.
-		log.Printf("agent stream: auth: %v", err)
-		return connect.NewError(connect.CodeUnavailable, errors.New("try again later"))
+		return err
+	}
+
+	// From here a revoke, delete or re-enroll fires `closed`. Checking the key
+	// once more after registering closes the gap where a revoke lands between
+	// the first check and register (it would otherwise wait for the recheck).
+	closed, unregister := agentStreams.register(id.ResourceID.String())
+	defer unregister()
+	if _, err := streamAuth(ctx, q, key); err != nil {
+		return err
 	}
 	touchAgent(ctx, q, id)
 
-	for {
-		msg, err := stream.Receive()
-		if errors.Is(err, io.EOF) {
-			log.Printf("agent stream: %s closed by the agent", id.AgentID)
-			return nil
+	// Receive blocks, so it runs in its own goroutine and the loop below can
+	// wait for a message and the hub's signal at the same time. When Connect
+	// returns, the request ends, Receive fails and the goroutine exits.
+	msgs := make(chan *agentv1.AgentMessage)
+	recvErr := make(chan error, 1)
+	go func() {
+		for {
+			msg, err := stream.Receive()
+			if err != nil {
+				recvErr <- err
+				return
+			}
+			select {
+			case msgs <- msg:
+			case <-ctx.Done():
+				return
+			}
 		}
-		if err != nil {
+	}()
+
+	for {
+		var msg *agentv1.AgentMessage
+		select {
+		case <-closed:
+			return streamRevoked(id)
+		case err := <-recvErr:
+			if errors.Is(err, io.EOF) {
+				log.Printf("agent stream: %s closed by the agent", id.AgentID)
+				return nil
+			}
 			// Agent gone, message over 1 MiB, or server shutting down.
 			log.Printf("agent stream: %s ended: %v", id.AgentID, err)
 			return err
+		case msg = <-msgs:
+		}
+		// A message and the signal can be ready together; the signal wins,
+		// so nothing is stored after a revoke.
+		select {
+		case <-closed:
+			return streamRevoked(id)
+		default:
 		}
 		touchAgent(ctx, q, id)
 
@@ -119,6 +154,27 @@ func (s *agentService) Connect(ctx context.Context, stream *connect.BidiStream[a
 			// An unknown kind (a newer agent): ignored, as the contract promises.
 		}
 	}
+}
+
+// streamAuth checks the stream's key: Unauthenticated for a bad, revoked or
+// deleted one, Unavailable for a database problem (the agent keeps its data
+// and retries).
+func streamAuth(ctx context.Context, q *sqlc.Queries, key string) (agentIdentity, error) {
+	id, err := authAgentKey(ctx, q, key)
+	if errors.Is(err, errAgentUnauthorized) {
+		return agentIdentity{}, connect.NewError(connect.CodeUnauthenticated, errAgentUnauthorized)
+	}
+	if err != nil {
+		log.Printf("agent stream: auth: %v", err)
+		return agentIdentity{}, connect.NewError(connect.CodeUnavailable, errors.New("try again later"))
+	}
+	return id, nil
+}
+
+// streamRevoked ends a stream whose key stopped being valid while it was open.
+func streamRevoked(id agentIdentity) error {
+	log.Printf("agent stream: %s closed: key revoked, resource deleted or agent re-enrolled", id.AgentID)
+	return connect.NewError(connect.CodeUnauthenticated, errors.New("agent key revoked"))
 }
 
 // storeBatch validates and stores one batch, like POST /agent/v1/metrics.
