@@ -37,6 +37,41 @@ const agentTouchEvery = 10 * time.Second
 // lastTouch maps agent id (string) -> time of the last TouchAgent attempt.
 var lastTouch sync.Map
 
+// errAgentUnauthorized: the key is missing, unknown or revoked, or its
+// resource was deleted. Callers turn it into 401 (REST) or Unauthenticated (gRPC).
+var errAgentUnauthorized = errors.New("unauthorized")
+
+// authAgentKey finds the live agent for a raw key. Shared by the REST
+// middleware and the gRPC stream; any other error is a database failure.
+func authAgentKey(ctx context.Context, q *sqlc.Queries, rawKey string) (agentIdentity, error) {
+	rawKey = strings.TrimSpace(rawKey)
+	if rawKey == "" {
+		return agentIdentity{}, errAgentUnauthorized
+	}
+	row, err := q.GetLiveAgentByKeyHash(ctx, hashToken(rawKey))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return agentIdentity{}, errAgentUnauthorized
+	}
+	if err != nil {
+		return agentIdentity{}, err
+	}
+	return agentIdentity{AgentID: row.AgentID, ResourceID: row.ResourceID, SiteID: row.SiteID}, nil
+}
+
+// touchAgent updates last_seen_at, at most once per agentTouchEvery per agent.
+// A failure is only logged: it must never block a report.
+func touchAgent(ctx context.Context, q *sqlc.Queries, id agentIdentity) {
+	now := time.Now()
+	k := id.AgentID.String()
+	if prev, ok := lastTouch.Load(k); ok && now.Sub(prev.(time.Time)) < agentTouchEvery {
+		return
+	}
+	lastTouch.Store(k, now)
+	if err := q.TouchAgent(ctx, sqlc.TouchAgentParams{AgentID: id.AgentID, ResourceID: id.ResourceID}); err != nil {
+		log.Printf("agent auth: touch: %v", err)
+	}
+}
+
 // requireAgent authenticates a host agent by its Bearer key. Unknown or
 // revoked keys and deleted resources all give the same 401.
 func requireAgent(pool *pgxpool.Pool) func(http.Handler) http.Handler {
@@ -44,13 +79,12 @@ func requireAgent(pool *pgxpool.Pool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			key, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-			key = strings.TrimSpace(key)
-			if !ok || key == "" {
+			if !ok {
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
 				return
 			}
-			row, err := q.GetLiveAgentByKeyHash(r.Context(), hashToken(key))
-			if errors.Is(err, pgx.ErrNoRows) {
+			id, err := authAgentKey(r.Context(), q, key)
+			if errors.Is(err, errAgentUnauthorized) {
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
 				return
 			}
@@ -59,16 +93,7 @@ func requireAgent(pool *pgxpool.Pool) func(http.Handler) http.Handler {
 				http.Error(w, "internal error", http.StatusInternalServerError)
 				return
 			}
-			id := agentIdentity{AgentID: row.AgentID, ResourceID: row.ResourceID, SiteID: row.SiteID}
-
-			now := time.Now()
-			k := id.AgentID.String()
-			if prev, ok := lastTouch.Load(k); !ok || now.Sub(prev.(time.Time)) >= agentTouchEvery {
-				lastTouch.Store(k, now)
-				if err := q.TouchAgent(r.Context(), sqlc.TouchAgentParams{AgentID: id.AgentID, ResourceID: id.ResourceID}); err != nil {
-					log.Printf("agent auth: touch: %v", err)
-				}
-			}
+			touchAgent(r.Context(), q, id)
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), agentCtxKey{}, id)))
 		})
 	}

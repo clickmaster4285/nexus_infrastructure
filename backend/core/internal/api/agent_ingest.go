@@ -1,7 +1,9 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"math"
 	"net/http"
@@ -153,66 +155,73 @@ func handleAgentMetrics(pool *pgxpool.Pool) http.HandlerFunc {
 			http.Error(w, "invalid JSON body", http.StatusBadRequest)
 			return
 		}
-		total := 0
-		for _, s := range body.Samples {
-			total += len(s.Values)
-			if total > maxMetricValues {
-				http.Error(w, "too many values in one request", http.StatusBadRequest)
-				return
-			}
-			for _, v := range s.Values {
-				if len(v.Name) == 0 || len(v.Name) > maxMetricNameLen || !metricNamePattern.MatchString(v.Name) {
-					http.Error(w, "invalid metric name", http.StatusBadRequest)
-					return
-				}
-				if len(v.Device) > maxDeviceLen {
-					http.Error(w, "device too long", http.StatusBadRequest)
-					return
-				}
-				if math.IsNaN(v.Value) || math.IsInf(v.Value, 0) {
-					http.Error(w, "invalid metric value", http.StatusBadRequest)
-					return
-				}
-			}
+		if err := validateSamples(body.Samples); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
 		}
-
-		now := time.Now()
-		points := sqlc.InsertMetricPointsSkipDuplicatesParams{
-			ResourceID: id.ResourceID,
-			Times:      make([]pgtype.Timestamptz, 0, total),
-			Names:      make([]string, 0, total),
-			Devices:    make([]string, 0, total),
-			Vals:       make([]float64, 0, total),
-		}
-		dropped := 0
-		for _, s := range body.Samples {
-			if s.Time.After(now.Add(maxFutureSkew)) || s.Time.Before(now.Add(-maxPointAge)) {
-				dropped += len(s.Values)
-				continue
-			}
-			for _, v := range s.Values {
-				points.Times = append(points.Times, pgtype.Timestamptz{Time: s.Time, Valid: true})
-				points.Names = append(points.Names, v.Name)
-				points.Devices = append(points.Devices, v.Device)
-				points.Vals = append(points.Vals, v.Value)
-			}
-		}
-		var inserted int64
-		if len(points.Times) > 0 {
-			n, err := q.InsertMetricPointsSkipDuplicates(r.Context(), points)
-			if err != nil {
-				log.Printf("agent metrics: insert: %v", err)
-				http.Error(w, "could not store metrics", http.StatusInternalServerError)
-				return
-			}
-			inserted = n
+		accepted, duplicates, dropped, err := ingestSamples(r.Context(), q, id.ResourceID, body.Samples, time.Now())
+		if err != nil {
+			log.Printf("agent metrics: insert: %v", err)
+			http.Error(w, "could not store metrics", http.StatusInternalServerError)
+			return
 		}
 		writeJSON(w, http.StatusOK, map[string]int{
-			"accepted":   int(inserted),
-			"duplicates": len(points.Times) - int(inserted),
+			"accepted":   accepted,
+			"duplicates": duplicates,
 			"dropped":    dropped,
 		})
 	}
+}
+
+// validateSamples checks a whole report before anything is stored. Its error
+// text is what the agent sees (REST 400 body, gRPC Ack.reason).
+func validateSamples(samples []metricSample) error {
+	total := 0
+	for _, s := range samples {
+		total += len(s.Values)
+		if total > maxMetricValues {
+			return errors.New("too many values in one request")
+		}
+		for _, v := range s.Values {
+			if len(v.Name) == 0 || len(v.Name) > maxMetricNameLen || !metricNamePattern.MatchString(v.Name) {
+				return errors.New("invalid metric name")
+			}
+			if len(v.Device) > maxDeviceLen {
+				return errors.New("device too long")
+			}
+			if math.IsNaN(v.Value) || math.IsInf(v.Value, 0) {
+				return errors.New("invalid metric value")
+			}
+		}
+	}
+	return nil
+}
+
+// ingestSamples stores already-validated samples for one resource. Points
+// outside the time window (relative to now) are dropped; points that already
+// exist are skipped and counted as duplicates. err is a database failure.
+func ingestSamples(ctx context.Context, q *sqlc.Queries, resourceID pgtype.UUID, samples []metricSample, now time.Time) (accepted, duplicates, dropped int, err error) {
+	points := sqlc.InsertMetricPointsSkipDuplicatesParams{ResourceID: resourceID}
+	for _, s := range samples {
+		if s.Time.After(now.Add(maxFutureSkew)) || s.Time.Before(now.Add(-maxPointAge)) {
+			dropped += len(s.Values)
+			continue
+		}
+		for _, v := range s.Values {
+			points.Times = append(points.Times, pgtype.Timestamptz{Time: s.Time, Valid: true})
+			points.Names = append(points.Names, v.Name)
+			points.Devices = append(points.Devices, v.Device)
+			points.Vals = append(points.Vals, v.Value)
+		}
+	}
+	if len(points.Times) == 0 {
+		return 0, 0, dropped, nil
+	}
+	n, err := q.InsertMetricPointsSkipDuplicates(ctx, points)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	return int(n), len(points.Times) - int(n), dropped, nil
 }
 
 // PUT /agent/v1/inventory: refresh the agent-owned fields only (hostname, ip

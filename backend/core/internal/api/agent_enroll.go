@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"regexp"
@@ -69,55 +70,60 @@ func handleAgentEnroll(pool *pgxpool.Pool) http.HandlerFunc {
 			http.Error(w, "invalid JSON body", http.StatusBadRequest)
 			return
 		}
-		if !machineIDPattern.MatchString(body.MachineID) {
-			http.Error(w, "machineId must be 32 lowercase hex characters", http.StatusBadRequest)
-			return
-		}
-		if body.Token == "" {
-			http.Error(w, errBadEnrollToken.Error(), http.StatusUnauthorized)
-			return
-		}
-		body.Version = cleanString(strings.TrimSpace(body.Version), maxStringLen)
-		if body.Inventory.AgentVersion == "" {
-			body.Inventory.AgentVersion = body.Version
-		}
-
-		rawKey, keyHash, err := newAgentKey()
-		if err != nil {
-			log.Printf("agent enroll: new key: %v", err)
-			http.Error(w, "could not enroll agent", http.StatusInternalServerError)
-			return
-		}
-
-		var out enrollResponse
-		err = pgx.BeginFunc(r.Context(), pool, func(tx pgx.Tx) error {
-			agent, resourceID, err := enrollInTx(r.Context(), sqlc.New(tx), body, keyHash)
-			if err != nil {
-				return err
-			}
-			out = enrollResponse{
-				AgentID:         agent.ID.String(),
-				AgentKey:        rawKey,
-				ResourceID:      resourceID.String(),
-				IntervalSeconds: agentIntervalSeconds,
-			}
-			return nil
-		})
+		out, err := enroll(r.Context(), pool, body)
 		if err != nil {
 			var ee *enrollError
-			switch {
-			case errors.As(err, &ee):
+			if errors.As(err, &ee) {
 				http.Error(w, ee.msg, ee.status)
-			case isUniqueViolation(err):
-				http.Error(w, "this machine is already enrolled", http.StatusConflict)
-			default:
-				log.Printf("agent enroll: %v", err)
-				http.Error(w, "could not enroll agent", http.StatusInternalServerError)
+				return
 			}
+			log.Printf("agent enroll: %v", err)
+			http.Error(w, "could not enroll agent", http.StatusInternalServerError)
 			return
 		}
 		writeJSON(w, http.StatusOK, out)
 	}
+}
+
+// enroll checks the request, mints a key and runs enrollInTx in one
+// transaction. Shared by REST and gRPC. Every client-facing decision is an
+// *enrollError (with its HTTP status); any other error is internal.
+func enroll(ctx context.Context, pool *pgxpool.Pool, body enrollRequest) (enrollResponse, error) {
+	if !machineIDPattern.MatchString(body.MachineID) {
+		return enrollResponse{}, enrollFail(http.StatusBadRequest, "machineId must be 32 lowercase hex characters")
+	}
+	if body.Token == "" {
+		return enrollResponse{}, errBadEnrollToken
+	}
+	body.Version = cleanString(strings.TrimSpace(body.Version), maxStringLen)
+	if body.Inventory.AgentVersion == "" {
+		body.Inventory.AgentVersion = body.Version
+	}
+
+	rawKey, keyHash, err := newAgentKey()
+	if err != nil {
+		return enrollResponse{}, fmt.Errorf("new key: %w", err)
+	}
+
+	var out enrollResponse
+	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		agent, resourceID, err := enrollInTx(ctx, sqlc.New(tx), body, keyHash)
+		if err != nil {
+			return err
+		}
+		out = enrollResponse{
+			AgentID:         agent.ID.String(),
+			AgentKey:        rawKey,
+			ResourceID:      resourceID.String(),
+			IntervalSeconds: agentIntervalSeconds,
+		}
+		return nil
+	})
+	var ee *enrollError
+	if err != nil && !errors.As(err, &ee) && isUniqueViolation(err) {
+		return enrollResponse{}, enrollFail(http.StatusConflict, "this machine is already enrolled")
+	}
+	return out, err
 }
 
 // enrollInTx runs the whole decision, in the order of the Phase 3 plan.
