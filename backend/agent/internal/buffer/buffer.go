@@ -14,7 +14,9 @@
 package buffer
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -205,15 +207,77 @@ func (b *Buffer) newSegment() (*segment, error) {
 // (a sample is never split; at least one is returned when any is pending),
 // and the cursor to Commit once the API confirmed them. Corrupt lines and
 // samples older than MaxAge are skipped and covered by the cursor.
+//
+// A segment that was deleted or cut short behind the buffer's back (by hand,
+// a full disk, a filesystem repair) is re-scanned and its lost samples are
+// logged, instead of failing every Batch from then on.
 func (b *Buffer) Batch(maxValues int) ([]wire.Sample, Cursor, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	cutoff := nowFn().Add(-b.opt.MaxAge)
+	// Each repair removes or fixes one segment, so this ends.
+	for repairs := 0; ; repairs++ {
+		out, cur, tooOld, bad, err := b.collect(maxValues, cutoff)
+		if err == nil {
+			if tooOld > 0 {
+				log.Printf("buffer: skipped %d samples older than %s", tooOld, b.opt.MaxAge)
+			}
+			return out, cur, nil
+		}
+		changed := errors.Is(err, os.ErrNotExist) || errors.Is(err, io.ErrUnexpectedEOF)
+		if !changed || bad < 0 || repairs > len(b.segs) {
+			return nil, Cursor{}, err
+		}
+		if rerr := b.repair(bad); rerr != nil {
+			return nil, Cursor{}, rerr
+		}
+	}
+}
+
+// repair re-reads segs[i] after it changed on disk. A missing file leaves
+// the index (for segs[0], acked moves on as in dropFirst); a shorter one gets
+// a fresh index entry. The lost unsent samples are logged once.
+func (b *Buffer) repair(i int) error {
+	seg := b.segs[i]
+	name := segName(seg.seq)
+	limit := -1
+	if i == 0 {
+		limit = b.ackLines
+	}
+	corrupt := 0
+	fresh, validInAck, err := scanSegment(b.path(seg.seq), seg.seq, limit, &corrupt)
+	if errors.Is(err, os.ErrNotExist) {
+		log.Printf("buffer: segment %s missing, %d samples lost", name, b.unsent(i))
+		if i == len(b.segs)-1 && b.active != nil {
+			b.active.Close() // still points at the deleted file
+			b.active = nil
+		}
+		if i == 0 {
+			return b.dropFirst()
+		}
+		b.segs = append(b.segs[:i], b.segs[i+1:]...)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	before := b.unsent(i)
+	b.segs[i] = fresh
+	if i == 0 {
+		b.ackLines, b.ackValid = min(b.ackLines, fresh.lines), validInAck
+	}
+	log.Printf("buffer: segment %s shorter than expected, %d samples lost", name, max(0, before-b.unsent(i)))
+	if i == 0 {
+		return b.dropSent()
+	}
+	return nil
+}
+
+// collect reads the oldest unsent samples for Batch. On a read error, bad is
+// the index of the segment that failed (else -1).
+func (b *Buffer) collect(maxValues int, cutoff time.Time) (out []wire.Sample, cur Cursor, tooOld, bad int, err error) {
 	var (
-		out     []wire.Sample
-		cur     Cursor
 		total   int
-		tooOld  int
 		stopped bool
 	)
 	for i, seg := range b.segs {
@@ -244,16 +308,13 @@ func (b *Buffer) Batch(maxValues int) ([]wire.Sample, Cursor, error) {
 			return true
 		})
 		if err != nil {
-			return nil, Cursor{}, err
+			return nil, Cursor{}, 0, i, err
 		}
 		if stopped {
 			break
 		}
 	}
-	if tooOld > 0 {
-		log.Printf("buffer: skipped %d samples older than %s", tooOld, b.opt.MaxAge)
-	}
-	return out, cur, nil
+	return out, cur, tooOld, -1, nil
 }
 
 // readLines calls fn for lines [from, to) of path; n is the 1-based number
