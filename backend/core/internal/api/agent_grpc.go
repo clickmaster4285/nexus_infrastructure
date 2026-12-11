@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/clickmaster4285/nexus_infrastructure/backend/core/internal/db/sqlc"
@@ -93,11 +94,59 @@ func (s *agentService) Connect(ctx context.Context, stream *connect.BidiStream[a
 		case *agentv1.AgentMessage_Hello:
 			log.Printf("agent stream: %s connected (resource %s, version %q)",
 				id.AgentID, id.ResourceID, cleanString(m.Hello.GetVersion(), maxStringLen))
+		case *agentv1.AgentMessage_Batch:
+			ack, err := storeBatch(ctx, q, id, m.Batch)
+			if err != nil {
+				// Not stored: end the stream without an Ack. The agent keeps
+				// the batch and resends it after reconnecting.
+				log.Printf("agent stream: %s batch %d: %v", id.AgentID, m.Batch.GetSeq(), err)
+				return connect.NewError(connect.CodeUnavailable, errors.New("could not store metrics"))
+			}
+			if err := stream.Send(&agentv1.ServerMessage{Msg: &agentv1.ServerMessage_Ack{Ack: ack}}); err != nil {
+				log.Printf("agent stream: %s ended while sending ack %d: %v", id.AgentID, ack.GetSeq(), err)
+				return err
+			}
+		case *agentv1.AgentMessage_Inventory:
+			// Same fields as PUT /agent/v1/inventory. No ack: a lost update is
+			// simply sent again with the next one.
+			hostname, ip, attrs := inventoryFromProto(m.Inventory).fields()
+			if err := q.UpdateResourceInventory(ctx, sqlc.UpdateResourceInventoryParams{
+				Hostname: hostname, Ip: ip, Attrs: attrs, ID: id.ResourceID,
+			}); err != nil {
+				log.Printf("agent stream: %s inventory: %v", id.AgentID, err)
+			}
 		default:
-			// Batch and Inventory: next piece. Unknown kinds (a newer agent)
-			// are ignored, as the contract promises.
+			// An unknown kind (a newer agent): ignored, as the contract promises.
 		}
 	}
+}
+
+// storeBatch validates and stores one batch, like POST /agent/v1/metrics.
+// An invalid batch gives Ack{rejected, reason}: the agent drops it and never
+// resends it. err means a database failure (nothing acked, agent resends).
+func storeBatch(ctx context.Context, q *sqlc.Queries, id agentIdentity, b *agentv1.Batch) (*agentv1.Ack, error) {
+	samples := make([]metricSample, 0, len(b.GetSamples()))
+	for _, s := range b.GetSamples() {
+		values := make([]metricValue, 0, len(s.GetValues()))
+		for _, v := range s.GetValues() {
+			values = append(values, metricValue{Name: v.GetName(), Device: v.GetDevice(), Value: v.GetValue()})
+		}
+		samples = append(samples, metricSample{Time: time.UnixMilli(s.GetTimeMs()), Values: values})
+	}
+	if err := validateSamples(samples); err != nil {
+		return &agentv1.Ack{Seq: b.GetSeq(), Rejected: true, Reason: err.Error()}, nil
+	}
+	accepted, duplicates, dropped, err := ingestSamples(ctx, q, id.ResourceID, samples, time.Now())
+	if err != nil {
+		return nil, err
+	}
+	// Counts fit: validateSamples allows at most maxMetricValues per batch.
+	return &agentv1.Ack{
+		Seq:        b.GetSeq(),
+		Accepted:   uint32(accepted),
+		Duplicates: uint32(duplicates),
+		Dropped:    uint32(dropped),
+	}, nil
 }
 
 // enrollConnectError maps enroll's errors to gRPC codes, keeping the same
