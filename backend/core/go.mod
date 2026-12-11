@@ -3,6 +3,8 @@ module github.com/clickmaster4285/nexus_infrastructure/backend/core
 go 1.27.4
 
 require (
+	connectrpc.com/connect v1.21.1
+	github.com/clickmaster4285/nexus_infrastructure/backend/proto v0.0.0-00010101000000-000000000000
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/joho/godotenv v1.5.1
@@ -15,6 +17,7 @@ require (
 	github.com/jackc/puddle/v2 v2.2.3 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
+	google.golang.org/protobuf v1.36.12 // indirect
 )
 
 replace github.com/clickmaster4285/nexus_infrastructure/backend/proto => ../proto

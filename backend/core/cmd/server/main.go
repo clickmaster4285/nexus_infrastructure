@@ -30,8 +30,25 @@ func main() {
 	host := os.Getenv("HOST")
 	address := host+port
 
+	// One port for REST (HTTP/1.1) and gRPC (HTTP/2 without TLS, "h2c").
+	// No WriteTimeout: an agent's gRPC stream stays open for hours. HTTP/2
+	// pings notice a dead agent instead (no answer within 15 s → closed).
+	var protocols http.Protocols
+	protocols.SetHTTP1(true)
+	protocols.SetUnencryptedHTTP2(true)
+	srv := &http.Server{
+		Addr:              address,
+		Handler:           api.NewRouter(pool),
+		ReadHeaderTimeout: 10 * time.Second,
+		Protocols:         &protocols,
+		HTTP2: &http.HTTP2Config{
+			SendPingTimeout: 20 * time.Second,
+			PingTimeout:     15 * time.Second,
+		},
+	}
+
 	log.Printf("listening on %s", address)
-	if err := http.ListenAndServe(address, api.NewRouter(pool)); err != nil {
+	if err := srv.ListenAndServe(); err != nil {
 		log.Fatal(err)
 	}
 }

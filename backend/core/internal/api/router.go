@@ -11,7 +11,18 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// NewRouter serves everything on one port: gRPC for host agents under
+// /nexus.agent.v1.AgentService/ (no chi Logger/CORS: agents aren't browsers,
+// and a stream would log only when it ends), and chi for the rest.
 func NewRouter(pool *pgxpool.Pool) http.Handler {
+	mux := http.NewServeMux()
+	agentPath, agentHandler := newAgentServiceHandler(pool)
+	mux.Handle(agentPath, agentHandler)
+	mux.Handle("/", newChiRouter(pool))
+	return mux
+}
+
+func newChiRouter(pool *pgxpool.Pool) http.Handler {
 	r := chi.NewRouter()
 	r.Use(withCORS)
 	r.Use(middleware.Logger)
