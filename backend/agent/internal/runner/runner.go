@@ -216,12 +216,36 @@ func (a *agent) sender(ctx context.Context) {
 		}
 		if errors.Is(err, client.ErrUnauthorized) {
 			log.Printf("agent key rejected (revoked or server deleted) — re-enroll with a new token")
-			sleep(ctx, unauthorizedWait)
+			a.waitForKey(ctx)
 			continue
 		}
 		backoff = backoffFn(backoff)
 		log.Printf("stream ended (%d samples waiting), reconnecting in %s: %v", a.pending(), backoff.Round(time.Millisecond), err)
 		sleep(ctx, backoff)
+	}
+}
+
+// waitForKey waits unauthorizedWait before trying the same key again, but
+// rereads the key file every interval: a re-enroll (`nexus-agent enroll`
+// while the service runs) writes a new key, and it is used at once.
+func (a *agent) waitForKey(ctx context.Context) {
+	until := time.NewTimer(unauthorizedWait)
+	defer until.Stop()
+	tick := time.NewTicker(a.interval)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-until.C:
+			return
+		case <-tick.C:
+			if k, err := readKey(); err == nil && k != "" && k != a.c.Key {
+				log.Printf("agent key file changed; reconnecting with the new key")
+				a.c.Key = k
+				return
+			}
+		}
 	}
 }
 
