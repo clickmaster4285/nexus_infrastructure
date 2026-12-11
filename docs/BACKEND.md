@@ -77,9 +77,10 @@ NexusInfra/
 │   ├── agent/                     # nexus-agent host agent (own go.mod; Phase 3a)
 │   │   ├── cmd/nexus-agent/       # CLI: enroll · run · install-service · version
 │   │   └── internal/              # collect · buffer · client · runner · service · config · wire
+│   ├── proto/                     # own go.mod: .proto contracts + generated Go in gen/ (agent ↔ core; Python later)
+│   │                              # core and agent use it via `replace … => ../proto`
 │   └── adapters/                  # Python device services (Phase 4+)
 │       └── <name>/                # one small service per adapter
-├── proto/                         # gRPC contracts Go ↔ Python (later)
 ├── docker-compose.yml             # Postgres/Timescale (+ NATS later)
 ├── .env.example                   # documented env vars
 └── docs/
@@ -109,6 +110,7 @@ From [PLAN.md](../PLAN.md): **chi · sqlc · goose · PostgreSQL/TimescaleDB · 
 | **chi** (`go-chi/chi`) | First real HTTP routes | Lightweight router on stdlib `net/http`. Like Express `Router`, thinner than Nest. |
 | **pgx** | First DB connection | Postgres driver used with sqlc. |
 | **godotenv** (optional) | When `.env` loading is needed | Load env files in local dev. |
+| **connect** (`connectrpc.com/connect`) + **protobuf** (`google.golang.org/protobuf`) | Agent ↔ API gRPC (live connections Step 3, 2026-12-10) | One library serves real gRPC to the agent (and Connect to the browser in Step 4) on the normal `net/http` server. Used by `backend/core` and `backend/agent`. |
 
 We are **not** using Gin, Echo, or GORM for the core (unless the plan changes).
 
@@ -118,11 +120,19 @@ We are **not** using Gin, Echo, or GORM for the core (unless the plan changes).
 |---|---|---|
 | **sqlc** | First typed SQL queries | You write SQL → generates type-safe Go. Opposite of an ORM (SQL stays explicit). |
 | **goose** | First schema change | Runs versioned migrations (`up` / `down`). Like Prisma migrate / Knex / Flyway. |
+| **buf** | First `.proto` (2026-12-10) | Lints `.proto` files and runs the code generators (`cd backend/proto && buf generate`). Replaces calling `protoc` by hand. |
+| **protoc-gen-go** | With buf | Generates the Go message types (`*.pb.go`). |
+| **protoc-gen-connect-go** | With buf | Generates the Connect/gRPC client and server stubs (`*connect/*.connect.go`). |
 
 ```bash
 go install github.com/sqlc-dev/sqlc/cmd/sqlc@latest
 go install github.com/pressly/goose/v3/cmd/goose@latest
+go install github.com/bufbuild/buf/cmd/buf@latest
+go install google.golang.org/protobuf/cmd/protoc-gen-go@latest
+go install connectrpc.com/connect/cmd/protoc-gen-connect-go@latest
 ```
+
+Generated code in `backend/proto/gen/` is committed, so building core or agent needs none of these three.
 
 Binaries land in `$(go env GOPATH)/bin` (usually `~/go/bin`). Ensure that directory is on your `PATH`.
 
@@ -139,7 +149,7 @@ Use `docker compose` (plugin). Do **not** install a local Postgres server unless
 
 | Tool | Phase |
 |---|---|
-| `protoc` / `buf` | Protobuf + Python adapters |
+| Python protobuf / gRPC generators | Python adapters (reuse `backend/proto`) |
 | `nats` CLI | Debugging JetStream |
 | `air` | Optional Go hot reload |
 | Python Netmiko / NAPALM / Scrapli | Network device adapters |

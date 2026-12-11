@@ -1,0 +1,104 @@
+// Agent <-> core contract (live connections Step 3).
+// Regenerate: cd backend/proto && buf generate
+syntax = "proto3";
+
+package nexus.agent.v1;
+
+option go_package = "github.com/clickmaster4285/nexus_infrastructure/backend/proto/gen/nexus/agent/v1;agentv1";
+
+service AgentService {
+  // Same fields and decision tree as the old POST /agent/v1/enroll.
+  rpc Enroll(EnrollRequest) returns (EnrollResponse);
+  // One long-lived stream per agent, opened by the agent.
+  // The key goes in the "authorization: Bearer <key>" request header.
+  rpc Connect(stream AgentMessage) returns (stream ServerMessage);
+}
+
+message Value {
+  string name = 1;
+  string device = 2;
+  double value = 3;
+}
+
+message Sample {
+  // Unix milliseconds. A resend carries exactly the same value: the core
+  // skips duplicate points by (resource, name, device, time).
+  int64 time_ms = 1;
+  repeated Value values = 2;
+}
+
+message Disk {
+  string mount = 1;
+  uint64 total_bytes = 2;
+}
+
+message Inventory {
+  string hostname = 1;
+  string os = 2;
+  string kernel = 3;
+  string cpu_model = 4;
+  int32 cpu_cores = 5;
+  uint64 memory_bytes = 6;
+  string primary_ip = 7;
+  repeated string ips = 8;
+  repeated string macs = 9;
+  repeated Disk disks = 10;
+  string vendor = 11;
+  string model = 12;
+  string agent_version = 13;
+}
+
+message EnrollRequest {
+  string token = 1;
+  string machine_id = 2;
+  string agent_key = 3;
+  string version = 4;
+  Inventory inventory = 5;
+}
+
+message EnrollResponse {
+  string agent_id = 1;
+  string agent_key = 2;
+  string resource_id = 3;
+  int32 interval_seconds = 4;
+}
+
+message Hello {
+  string version = 1;
+}
+
+// Samples in buffer order. seq is per stream; the matching Ack carries it.
+message Batch {
+  uint64 seq = 1;
+  repeated Sample samples = 2;
+}
+
+// Agent -> core. Step 4 adds LiveSample as field 4; a core without it
+// ignores the unknown field.
+message AgentMessage {
+  oneof msg {
+    Hello hello = 1;
+    Batch batch = 2;
+    Inventory inventory = 3;
+  }
+}
+
+// rejected: the batch is invalid and must be dropped, never retried;
+// reason says why. Any other failure closes the stream instead, and the
+// agent keeps the batch and resends it.
+message Ack {
+  uint64 seq = 1;
+  uint32 accepted = 2;
+  uint32 duplicates = 3;
+  uint32 dropped = 4;
+  bool rejected = 5;
+  string reason = 6;
+}
+
+// Core -> agent. Step 4 adds SetLive as field 2; an agent without it
+// ignores the unknown field.
+message ServerMessage {
+  oneof msg {
+    Ack ack = 1;
+  }
+}
