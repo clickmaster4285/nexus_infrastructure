@@ -56,6 +56,10 @@ func (s *agentService) Enroll(ctx context.Context, req *connect.Request[agentv1.
 	}), nil
 }
 
+// agentRecheckEvery: how often an open stream checks its key in the DB again.
+// A var so the scratch tests can shorten it.
+var agentRecheckEvery = 60 * time.Second
+
 // Connect: one long-lived stream per agent. The agent is identified once,
 // when the stream opens, by "authorization: Bearer <key>" in the request
 // headers; never by anything inside a message. Every message counts as a
@@ -101,11 +105,26 @@ func (s *agentService) Connect(ctx context.Context, stream *connect.BidiStream[a
 		}
 	}()
 
+	// The hub only hears about revokes made by this process. The recheck
+	// catches the rest (a revoke straight in SQL, another core instance).
+	recheck := time.NewTicker(agentRecheckEvery)
+	defer recheck.Stop()
+
 	for {
 		var msg *agentv1.AgentMessage
 		select {
 		case <-closed:
 			return streamRevoked(id)
+		case <-recheck.C:
+			_, err := authAgentKey(ctx, q, key)
+			if errors.Is(err, errAgentUnauthorized) {
+				return streamRevoked(id)
+			}
+			if err != nil {
+				// The DB is down, not the key: keep the stream, the next recheck decides.
+				log.Printf("agent stream: %s recheck: %v", id.AgentID, err)
+			}
+			continue
 		case err := <-recvErr:
 			if errors.Is(err, io.EOF) {
 				log.Printf("agent stream: %s closed by the agent", id.AgentID)
