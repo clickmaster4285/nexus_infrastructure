@@ -108,7 +108,7 @@ Nexus UI (Site Detail → "Install agent")
    │ 1. create enrollment token (site, label, expires 24h default)  → shown ONCE
    ▼
 Linux host:  sudo nexus-agent enroll --url http://192.168.88.36:5000 --token <TOKEN>
-   │ 2. POST /agent/v1/enroll  {token, machineId, inventory}
+   │ 2. AgentService.Enroll (gRPC)  {token, machineId, inventory}   (was POST /agent/v1/enroll until 2026-12-12)
    ▼
 Go API: token valid & not expired/revoked?
    ├─ live resource with external_id "machine:<machine-id>" exists?
@@ -128,7 +128,7 @@ Nexus UI: server appears in the site as "Pending approval" → Approve (already 
 - **Machine identity:** `/etc/machine-id` → `external_id = "machine:<id>"` (PHASE2 convention). Reinstalling the agent on the same OS reuses the same resource and its history.
 - **No silent takeover (anti-goal 1):** a token holder can't grab another host's resource by sending its machine-id. Re-enrolling keeps status only with proof (the old `agent.key`, which `enroll` sends if present); otherwise only within the token's site and the resource drops back to **pending** for a person to re-approve. Cloned VMs / golden images sharing a machine-id therefore surface as pending instead of fighting quietly. A different site → 409. _(Claude's call.)_
 - **Attach to a hand-added server (user decision 2026-12-02):** the Install Agent dialog has an optional "Attach to existing server" picker (servers at that site without a live agent). A token created that way carries `resource_id`; enrolling with it fills in **that** resource instead of creating one: sets `external_id = machine:<id>`, `source` → `agent`, `last_seen_at`, and from then on the agent owns `hostname`, `ip` and the agent attributes; `name`, `environment`, `tags`, `status`, `vendor`, `model`, `site` stay as the person set them (status is not reset to pending — a person chose this server). An attach token is **single-use** (spent after one successful enroll) and is refused (409) if that resource already has a live agent or another live resource already has the same machine-id.
-- **Deleted resources:** `requireAgent` also checks the resource is live — a soft-deleted (or rejected) server's agent gets **401**. Re-enrolling that machine creates a **new** resource; the deleted one's metrics are not re-attached (they age out via retention). _(Claude's call.)_
+- **Deleted resources:** the key check (`authAgentKey`, was `requireAgent`) also checks the resource is live — a soft-deleted (or rejected) server's agent gets **401**. Re-enrolling that machine creates a **new** resource; the deleted one's metrics are not re-attached (they age out via retention). _(Claude's call.)_
 - **Pending resources still receive metrics**, so history is already there when someone approves. (Revoked keys get 401.)
 
 ### Data model (new tables)
@@ -180,6 +180,8 @@ Inventory (on start, then hourly or when it changes): hostname, OS name + versio
 
 ### Agent-facing API (no cookie; `/agent/v1/*`, outside `requireAuth`)
 
+> **Replaced 2026-12-12 (live connections Step 3):** these REST routes are removed; agents ≥ 0.2.0 use the gRPC `AgentService` (`Enroll` + one `Connect` stream, see [How it works](#how-it-works-map-for-later)). The table is kept as history. The rules below (sizes, time window, unknown names, last-seen throttle) still apply to the stream.
+
 | Endpoint | Auth | Purpose |
 |---|---|---|
 | `POST /agent/v1/enroll` | enrollment token in body | Register; returns `{agentId, agentKey, resourceId, intervalSeconds}` |
@@ -202,11 +204,11 @@ Rules: body ≤ 1 MB; ≤ 5000 values per request; reject points > 5 min in the 
 
 ### The agent program (`backend/agent`, separate Go module)
 
-- Separate module so collection libraries stay out of the API binary. The JSON contract above is the only coupling (documented here; `/agent/v1`).
+- Separate module so collection libraries stay out of the API binary. The only coupling is the protobuf contract in `backend/proto` (`nexus/agent/v1/agent.proto`); until 0.2.0 it was the JSON contract above.
 - Commands: `nexus-agent enroll --url … --token …` · `nexus-agent run` · `nexus-agent install-service` (writes systemd unit + `nexus-agent` user) · `nexus-agent version`.
 - Files: `/etc/nexus-agent/config.yaml` (url, interval override) · `/var/lib/nexus-agent/agent.key` (0600, owned by `nexus-agent`) · `/var/lib/nexus-agent/state.json` (agentId, resourceId).
 - Runs as unprivileged user `nexus-agent` (reading `/proc`, `/sys`, `statfs` needs no root). Enroll + install-service need `sudo` once.
-- Loop: every 15 s collect → queue → send. If the API is down: keep up to **10 minutes** of samples in memory, retry with backoff (1 s → 60 s), send in order when back. 401 → log loudly, stop sending, keep retrying slowly (a revoked or deleted host shouldn't spin).
+- Loop: every 15 s collect → disk buffer → send. ~~10 minutes in memory~~ replaced by the disk buffer (0.1.2) and the gRPC stream (0.2.0), see [How it works](#how-it-works-map-for-later). API down: retry with backoff (1 s → 60 s), send in order when back. Key refused → log loudly, retry every 60 s, reread the key file meanwhile (a revoked or deleted host shouldn't spin).
 - Collection via `github.com/shirou/gopsutil/v4`.
 - Build: `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o nexus-agent ./cmd/nexus-agent` → copy to the host with `scp`.
 - Logs to stdout → journald (`journalctl -u nexus-agent`).
@@ -234,7 +236,7 @@ Rules: body ≤ 1 MB; ≤ 5000 values per request; reject points > 5 min in the 
 | D | Admin API: tokens create/list/revoke; agent info/revoke; metrics query + latest | Scratch tests; curl | ✅ 2026-12-02 |
 | E | `backend/agent`: collect, enroll, run loop, buffer, install-service | Run on the dev PC against `:5099`; data appears in `metric_points` | ✅ 2026-12-02 (install-service not run on the dev PC) |
 | F | Frontend: Install Agent dialog; resource detail charts + agent panel; offline badge | Browser against restarted `:5000` | ✅ 2026-12-02 |
-| G | Deploy to the spare Linux PC (scp + enroll + systemd); end-to-end check | See "Done when" | ⬜ next |
+| G | Deploy to the spare Linux PC (scp + enroll + systemd); end-to-end check | See "Done when" | ✅ 2026-12-07 (VM `testserver`) |
 | (opt) | All Servers: CPU / memory columns from `/metrics/latest` | Browser | ⬜ optional |
 
 ## Done when
@@ -264,13 +266,15 @@ Rules: body ≤ 1 MB; ≤ 5000 values per request; reject points > 5 min in the 
 
 ## How it works (map for later)
 
-**One sentence:** a small Go program (`nexus-agent`) on each Linux host swaps a one-time enrollment token for its own key, then every 15 s posts metrics to the Go API, which stores them in a TimescaleDB table that the resource detail page charts.
+**One sentence:** a small Go program (`nexus-agent`) on each Linux host swaps a one-time enrollment token for its own key, then keeps one gRPC stream open to the Go API and sends a sample every 15 s over it; the API stores them in a TimescaleDB table that the resource detail page charts.
 
 ```
 Site Detail → Install Agent ──POST /api/sites/:id/enrollment-tokens──► token (shown once, stored hashed)
-host: nexus-agent enroll --token … ──POST /agent/v1/enroll──► agent key (stored hashed) + pending server
-host: nexus-agent run (systemd) ──every 15 s POST /agent/v1/metrics (Bearer key)──► metric_points
-                              └──hourly / on change PUT /agent/v1/inventory──► resources.hostname/ip/attributes
+host: nexus-agent enroll --token … ──gRPC AgentService.Enroll──► agent key (stored hashed) + pending server
+host: nexus-agent run (systemd) ──one gRPC stream AgentService.Connect (Bearer key, same port as REST)──►
+        Hello{version} → agents.version
+        Inventory (on connect, then on change / hourly) → resources.hostname/ip/attributes
+        Batch{seq, samples} ──► metric_points ──► Ack{seq, accepted, duplicates, dropped} ──► agent deletes them from its buffer
 browser: resource detail ──GET /api/resources/:id/metrics?names&from&to──► raw (≤6 h) · 1m (≤7 d) · 1h
 ```
 
@@ -282,11 +286,14 @@ browser: resource detail ──GET /api/resources/:id/metrics?names&from&to─�
 | `backend/core/migrations/20261209090000_metric_points_unique.sql` | Unique index `metric_points_series_key` (no duplicate points); roll-up refresh windows 26 h (1m) / 27 h (1h) so late points reach every chart |
 | `backend/core/internal/db/queries/{enrollment,agents,metrics}.sql` | All SQL; security rules live here too (single-use attach spend, site guards, live-only key lookup) |
 | `backend/core/internal/api/agent_enroll.go` | Enroll decision tree (attach / reuse with proof / back to pending / 409 / new) in one transaction |
-| `backend/core/internal/api/agent_auth.go` | `requireAgent` (Bearer key → agent + resource), last-seen throttle (10 s) |
-| `backend/core/internal/api/agent_ingest.go` | Metrics + inventory ingest, validation, string caps |
+| `backend/proto/` (own Go module) | `nexus/agent/v1/agent.proto` + generated Go in `gen/` (`buf generate`); used by core and agent via `replace` |
+| `backend/core/internal/api/agent_grpc.go` | gRPC `AgentService`: `Enroll`, the `Connect` stream (Hello → version, Batch → Ack, Inventory), key recheck every 60 s |
+| `backend/core/internal/api/agent_hub.go` | Open streams per resource; revoke / delete / re-enroll close them at once |
+| `backend/core/internal/api/agent_auth.go` | `authAgentKey` (key → agent + resource), last-seen throttle (10 s) |
+| `backend/core/internal/api/agent_ingest.go` | Sample validation + insert (duplicates skipped), inventory cleaning, string caps |
 | `backend/core/internal/api/enrollment_tokens.go` | Admin: tokens, agent info / revoke |
 | `backend/core/internal/api/metrics_query.go` | Chart API, source + step choice (`pickMetricSource`) |
-| `backend/agent/` (own Go module) | `cmd/nexus-agent` CLI · `internal/collect` (gopsutil) · `buffer` (disk, 24 h / 50 MB, JSON lines) · `client` · `runner` (loop, backoff, 401) · `service` (systemd) · `config` · `wire` (JSON contract) |
+| `backend/agent/` (own Go module) | `cmd/nexus-agent` CLI · `internal/collect` (gopsutil) · `buffer` (disk, 24 h / 50 MB, JSON lines) · `client` (gRPC: enroll, stream, polite close) · `runner` (sampler + sender, ack before delete, backoff, key reread) · `service` (systemd) · `config` · `wire` (types ↔ protobuf) |
 | `frontend/src/lib/agents-api.ts`, `hooks/useAgents.ts`, `hooks/useMetrics.ts` | API calls + React Query hooks |
 | `frontend/src/components/agents/install-agent-dialog.tsx` | Install Agent dialog |
 | `frontend/src/components/resources/{resource-monitoring,agent-panel}.tsx` | Charts / cards, agent panel |
@@ -302,11 +309,14 @@ browser: resource detail ──GET /api/resources/:id/metrics?names&from&to─�
 - **No duplicate points** (2026-12-09): a point is unique by resource + name + device + time. Ingest inserts with `ON CONFLICT DO NOTHING`, so a resend after a lost reply is skipped; the reply says `{accepted, duplicates, dropped}`. Points older than 25 h are dropped; the roll-ups re-check the last 26 h / 27 h, so anything accepted shows in 24h/7d/30d (within ~1 min / ~30 min).
 - **Disk buffer** (agent 0.1.2, 2026-12-10): every sample is written to `/var/lib/nexus-agent/buffer/` before it is sent, so an API outage, agent restart or VM reboot loses nothing. Layout: `seg-<n>.jsonl` (one sample per line, times in whole ms), `acked` (`seg-….jsonl 224` = the first 224 lines of that segment are confirmed by the API), `lock` (flock: only one agent per folder). Keeps ≤ 24 h / 50 MB, oldest dropped first. On start the journal says `buffer: N samples pending from previous run`. If the disk fails, the agent keeps sending live without the buffer. Look inside: `sudo sh -c 'ls -la /var/lib/nexus-agent/buffer; tail -n 1 /var/lib/nexus-agent/buffer/seg-*.jsonl; cat /var/lib/nexus-agent/buffer/acked'` (run the glob inside `sudo sh -c`: the folder is not readable by your user).
 
+- **Agent stream** (agent 0.2.0, 2026-12-11; 0.2.1 2026-12-12): one gRPC bidirectional stream per agent on the API's normal port (HTTP/1.1 + unencrypted HTTP/2 "h2c"). A sample leaves the buffer only after the core's **ack** for its batch (stored or skipped as duplicate); no ack within 30 s → stream ended, batch resent later. A batch the core rejects (bad data) is acked as rejected and dropped, never resent. Batches stay under 900 KB (the core reads at most 1 MiB). **Revoke, delete or re-enroll closes the open stream within ~2 s** (hub), and the core rechecks the key every 60 s anyway. HTTP/2 pings on both sides (every 20 s, 15 s to answer) notice a dead peer; the journal/core log says `timeout waiting for PING response`. On stop the agent half-closes the stream, so the core logs `closed by the agent` (not `canceled`). The agent reports its version in Hello, so `agents.version` follows an in-place upgrade.
+- **TLS / reverse proxy later:** anything put in front of the API must pass HTTP/2 (h2c or HTTPS with HTTP/2) to the core and must not buffer streams, or the agent stream breaks.
+
 **How we tested (no tests in the repo, on purpose):** scratch Go tests run with `go test -overlay <json>` from the session scratchpad; DB tests use a `T3-…` throw-away site and clean up after themselves. Test API runs on `:5099` (`PORT=:5099`).
 
 ## Install the agent on a Linux host
 
-1. Build on the dev PC: `cd backend/agent && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags "-X main.version=0.1.0" -o nexus-agent ./cmd/nexus-agent`
+1. Build on the dev PC: `cd backend/agent && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags "-X main.version=0.2.1" -o nexus-agent ./cmd/nexus-agent` (current: **0.2.1**)
 2. Nexus UI → Server Sites → pick the site → **Install Agent** → Create Token (optionally "Attach to existing server"). Copy the commands shown.
 3. `scp nexus-agent <user>@<host>:~`
 4. On the host: `sudo ./nexus-agent enroll --url http://192.168.88.36:5000 --token <TOKEN> --insecure-http`
@@ -322,6 +332,8 @@ scp nexus-agent <user>@<host>:~
 ssh -t <user>@<host> 'sudo install -m 0755 ~/nexus-agent /usr/local/bin/nexus-agent && sudo systemctl restart nexus-agent && /usr/local/bin/nexus-agent version'
 ```
 Use `ssh -t` for any command with `sudo` (otherwise: `sudo: A terminal is required`).
+**0.1.x agents no longer work** (the REST routes are gone since 2026-12-12): upgrade them to ≥ 0.2.0 as above; key, config and buffer carry over.
+**Enroll on the right machine:** run `enroll` on the host itself (or through `ssh -t <user>@<host> '…'`). An attach token works from any machine, so running it on the dev PC moves the server onto the dev PC (happened 2026-12-12, see to-do).
 **Before any real (non-LAN) server:** put HTTPS in front of the API and drop `--insecure-http`.
 
 ## Progress / to-do
@@ -333,13 +345,17 @@ Use `ssh -t` for any command with `sudo` (otherwise: `sudo: A terminal is requir
 **Done (2026-12-07)**
 - [x] **Step G:** VM `testserver` enrolled by attach token onto "TESTING SERVER"; all 8 "Done when" checks pass. Found and fixed: agent panel kept a stale "No agent installed" after a re-enroll done on the host (agent query now polled every 15 s).
 
+**Done (2026-12-12)**
+- [x] **Live connections Step 3: agent ↔ API on one gRPC stream** ([plan](superpowers/plans/2026-12-10-live-connections-step3-agent-grpc.md)). Agent 0.2.0 → 0.2.1 on `testserver`, REST `/agent/v1/*` removed. VM checks (2026-12-11/12), 0 duplicate points throughout: API stopped ~3 min → no gap; network cut 2 min (iptables) → stream ended after 30 s (ack timeout), no gap; agent stop/start → gap only while stopped, back at once; VM reboot → back at boot, no gap; revoke → `agent key rejected` within ~2 s, no new points; re-enroll without restart → key picked up in 24 s, same resource, the 21 min of samples held while revoked were all sent; `yes` → CPU chart ~50 %; memory 19–20 MB. In-place upgrade 0.2.0 → 0.2.1: panel shows 0.2.1, core logs `closed by the agent`. Step G checks 1 and 7 not repeated on the VM (enroll over gRPC was tested in scratch tests). Step 2 review items done: #3 buffer recovers from a deleted/short segment, #4 buffer open retried every 60 s.
+
 **Next**
 - [ ] **2026-12-11: see retention really delete.** In pgAdmin: `SELECT hypertable_name, range_start FROM timescaledb_information.chunks ORDER BY 1, 2;` → the `metric_points` chunk starting **2026-12-02** must be gone (it passes 7 days on 12-10; the daily job 1000 drops it). If it is still there, check `timescaledb_information.job_stats` for job 1000.
-- [ ] **Before 3b: live connections**, one step at a time, each tested — design: [2026-12-07-live-connections-design.md](superpowers/specs/2026-12-07-live-connections-design.md) (approved 2026-12-09). (1) ✅ **done 2026-12-09** ([plan](superpowers/plans/2026-12-09-live-connections-step1-no-duplicates.md)): no duplicate metric points (unique index + `ON CONFLICT DO NOTHING`, roll-ups catch late data); (2) ✅ **done 2026-12-10** ([plan](superpowers/plans/2026-12-09-live-connections-step2-disk-buffer.md)): agent disk buffer, 24 h / 50 MB, JSON lines, agent 0.1.2 on `testserver`. Checked on the VM: readable buffer; agent restart during an API outage (14 pending samples sent); VM reboot during an outage (no gap, longest gap 40 s = VM powered off); memory 16.7 MB, buffer 208 KB; 0 duplicate points; (3) agent ↔ API on one gRPC bidirectional stream (Connect), retest Step G checks 1–7; (4) browser live metrics via Connect server-streaming, REST stays; 2 s live-only sampling while someone watches, never stored, agent stops by itself after 60 s without renewal, 1h range only, read-only update-rate label (decided 2026-12-08/09); (4b) `cpu.max` per 15 s so spikes keep their height in history; (5+) more live streams, then the browser terminal (WebSocket).
+- [ ] **Before 3b: live connections**, one step at a time, each tested — design: [2026-12-07-live-connections-design.md](superpowers/specs/2026-12-07-live-connections-design.md) (approved 2026-12-09). (1) ✅ **done 2026-12-09** ([plan](superpowers/plans/2026-12-09-live-connections-step1-no-duplicates.md)): no duplicate metric points (unique index + `ON CONFLICT DO NOTHING`, roll-ups catch late data); (2) ✅ **done 2026-12-10** ([plan](superpowers/plans/2026-12-09-live-connections-step2-disk-buffer.md)): agent disk buffer, 24 h / 50 MB, JSON lines, agent 0.1.2 on `testserver`. Checked on the VM: readable buffer; agent restart during an API outage (14 pending samples sent); VM reboot during an outage (no gap, longest gap 40 s = VM powered off); memory 16.7 MB, buffer 208 KB; 0 duplicate points; (3) ✅ **done 2026-12-12** ([plan](superpowers/plans/2026-12-10-live-connections-step3-agent-grpc.md)): agent ↔ API on one gRPC bidirectional stream, agent 0.2.1, REST agent routes removed, VM checks pass (see Done above); (4) browser live metrics via Connect server-streaming, REST stays; 2 s live-only sampling while someone watches, never stored, agent stops by itself after 60 s without renewal, 1h range only, read-only update-rate label (decided 2026-12-08/09); (4b) `cpu.max` per 15 s so spikes keep their height in history; (5+) more live streams, then the browser terminal (WebSocket).
 - [ ] Then **Step 3b:** alert rules + evaluator (PLAN.md Phase 3) — "high CPU fires an alert". Include in its design: store 2 s detail automatically during trouble, with a hard limit (live connections design, "Later, with Step 3b alerts").
 
 **Small issues left on purpose (fix when convenient)**
-- [ ] Charts draw a straight line across time with no data (e.g. VM off Dec 7→9 shows as a long diagonal on 7d). Should leave a gap instead.
+- [ ] Charts draw a straight line across time with no data (e.g. VM off Dec 7→9 shows as a long diagonal on 7d; again 2026-12-12 on 1h across a 4 min gap). Should leave a gap instead.
+- [ ] Attach token takes over a server from **any** machine without a warning (2026-12-12: an enroll run on the dev PC moved TESTING SERVER's hostname, inventory and charts to the dev PC; fixed by hand: revoke, delete the points, re-enroll on the VM). Idea: warn or ask when the enrolling hostname / machine differs from the server's.
 - [ ] TESTING SERVER still shows the dev PC's old network cards (`eno1`, `vnet0`, …) and disk history from before the VM took over (Dec 4–5). Ages out with retention, or delete those rows.
 - [ ] Server Details panel shows `ips`, `macs`, `disks` as raw JSON and labels like "Ips" / "Cpu Cores" — needs nicer formatting / labels.
 - [ ] Seed servers have `source = agent`, so they show "Agent offline" (true, no agent reports for them). Change the seed to `manual` or leave it.

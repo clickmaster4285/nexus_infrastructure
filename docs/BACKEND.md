@@ -16,7 +16,7 @@ Local Docker / ports / pgAdmin: [LOCAL_INFRA.md](LOCAL_INFRA.md).
 |---|---|
 | `frontend/` | Next.js app; login, sites, resources and agent/metrics pages on the API, the rest on mock data |
 | `backend/core` | Go API: auth + sessions, sites, resources, agent enroll/ingest, enrollment tokens, metrics query |
-| `backend/agent` | **Separate Go module**: `nexus-agent` host agent (gopsutil, systemd). See [PHASE3.md](PHASE3.md) |
+| `backend/agent` | **Separate Go module**: `nexus-agent` host agent (gopsutil, systemd, gRPC stream to core). See [PHASE3.md](PHASE3.md) |
 | Docker Compose | `nexus-db` Timescale on host port **5433**; `timescaledb` extension **enabled** (2026-12-02) |
 | Migrations | users, sessions, sites (+ soft delete), resources (+ seed), `metric_points` hypertable + 1m/1h aggregates, enrollment_tokens, agents |
 | Next | Phase 3a-G (agent on the spare Linux PC), then 3b alert rules — see [PLAN.md](../PLAN.md) |
@@ -67,7 +67,7 @@ NexusInfra/
 │   │   │   └── server/
 │   │   │       └── main.go        # entry point ≈ server.js
 │   │   ├── internal/              # private app code (not importable by others)
-│   │   │   ├── api/               # HTTP routes + handlers ≈ routes/
+│   │   │   ├── api/               # HTTP routes + handlers ≈ routes/; agent gRPC service (agent_grpc.go)
 │   │   │   │   └── middleware/    # auth, logging, … (later)
 │   │   │   ├── auth/              # sessions, password hashing (later)
 │   │   │   └── db/                # sqlc: queries + generated code (later)
@@ -237,7 +237,7 @@ Do **not** install everything up front.
 | 11. **Step 2a** | `sites` schema + seed + `/api/sites` CRUD | API ✅ · page ✅ · form ✅ · soft delete ✅ |
 | 11b. **Step 2b** | Resources schema + API (`site_id` FK) | schema ✅ · seed ✅ · `GET /api/resources[/:id]` ✅ · `POST/PATCH/DELETE /api/resources` ✅ |
 | 12. **Step 3** | All Servers / Network Devices / resource detail from API | ✅ |
-| 13. **Phase 3a** | TimescaleDB metrics + agent API + `backend/agent` (**gopsutil v4**, **yaml.v3**) | A–F ✅ · G (spare PC) next — [PHASE3.md](PHASE3.md) |
+| 13. **Phase 3a** | TimescaleDB metrics + agent API + `backend/agent` (**gopsutil v4**, **yaml.v3**) | A–G ✅ · live connections 1–3 ✅ (agent on gRPC, 0.2.1) — [PHASE3.md](PHASE3.md) |
 
 ---
 

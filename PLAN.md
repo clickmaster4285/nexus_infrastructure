@@ -112,7 +112,7 @@ Ordered plan (auth first, then resources): **[docs/PHASE2.md](docs/PHASE2.md)**.
 
 - [x] 1 No duplicate metric points (unique index + skip on conflict; 25 h window) — done 2026-12-09
 - [x] 2 Agent disk buffer (24 h / 50 MB, JSON lines) — done 2026-12-10, agent 0.1.2
-- [ ] 3 Agent ↔ API on a gRPC stream (Connect); retest Step G checks 1–7
+- [x] 3 Agent ↔ API on a gRPC stream (Connect) — done 2026-12-12, agent 0.2.1, REST agent routes removed, VM checks pass
 - [ ] 4 Browser live metrics stream (Connect server-streaming); 2 s live-only sampling while watched on the 1h chart, never stored; read-only update-rate label
 - [ ] 4b `cpu.max` per 15 s so short spikes keep their full height in history (+~4 % rows)
 - [ ] 5+ More live streams (agent status, All Servers, alerts), then browser terminal (WebSocket)
@@ -140,6 +140,6 @@ OpenTelemetry traces/APM · dependency graph and root-cause analysis · anomaly 
 
 ## Next action
 
-**Next:** live connections Step 3, agent ↔ API on a gRPC stream (Steps 1–2 done), then 4 and 4b, one at a time, each tested; [design](docs/superpowers/specs/2026-12-07-live-connections-design.md) ([docs/PHASE3.md](docs/PHASE3.md) "Next"). Then **Step 3b**: alert rules + evaluator ("a real host reporting high CPU fires an alert").
+**Next:** live connections Step 4, browser live metrics stream (Steps 1–3 done), then 4b, one at a time, each tested; [design](docs/superpowers/specs/2026-12-07-live-connections-design.md) ([docs/PHASE3.md](docs/PHASE3.md) "Next"). Then **Step 3b**: alert rules + evaluator ("a real host reporting high CPU fires an alert").
 
 Details: [docs/PHASE3.md](docs/PHASE3.md) · [docs/PHASE2.md](docs/PHASE2.md) · [docs/BACKEND.md](docs/BACKEND.md) · [docs/LOCAL_INFRA.md](docs/LOCAL_INFRA.md).
