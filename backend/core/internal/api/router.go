@@ -36,16 +36,6 @@ func newChiRouter(pool *pgxpool.Pool) http.Handler {
 	r.Post("/auth/logout", handleLogout(pool))
 	r.Get("/auth/me", handleMe(pool)) // cookie check inside handler is fine
 
-	// host agents: /enroll takes an enrollment token, the rest a per-agent key
-	r.Route("/agent/v1", func(ar chi.Router) {
-		ar.Post("/enroll", handleAgentEnroll(pool))
-		ar.Group(func(ag chi.Router) {
-			ag.Use(requireAgent(pool))
-			ag.Post("/metrics", handleAgentMetrics(pool))
-			ag.Put("/inventory", handleAgentInventory(pool))
-		})
-	})
-
 	// protected (must be logged in)
 	r.Group(func(pr chi.Router) {
 		pr.Use(requireAuth(pool))

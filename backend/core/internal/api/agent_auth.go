@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log"
-	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -12,7 +11,6 @@ import (
 	"github.com/clickmaster4285/nexus_infrastructure/backend/core/internal/db/sqlc"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // newAgentKey mints a per-agent key: the raw value goes to the agent once,
@@ -25,24 +23,17 @@ type agentIdentity struct {
 	AgentID, ResourceID, SiteID pgtype.UUID
 }
 
-type agentCtxKey struct{}
-
-func agentFromContext(ctx context.Context) (agentIdentity, bool) {
-	a, ok := ctx.Value(agentCtxKey{}).(agentIdentity)
-	return a, ok
-}
-
 const agentTouchEvery = 10 * time.Second
 
 // lastTouch maps agent id (string) -> time of the last TouchAgent attempt.
 var lastTouch sync.Map
 
 // errAgentUnauthorized: the key is missing, unknown or revoked, or its
-// resource was deleted. Callers turn it into 401 (REST) or Unauthenticated (gRPC).
+// resource was deleted. The gRPC service turns it into Unauthenticated.
 var errAgentUnauthorized = errors.New("unauthorized")
 
-// authAgentKey finds the live agent for a raw key. Shared by the REST
-// middleware and the gRPC stream; any other error is a database failure.
+// authAgentKey finds the live agent for a raw key (the gRPC stream's opening
+// check and its periodic recheck); any other error is a database failure.
 func authAgentKey(ctx context.Context, q *sqlc.Queries, rawKey string) (agentIdentity, error) {
 	rawKey = strings.TrimSpace(rawKey)
 	if rawKey == "" {
@@ -69,32 +60,5 @@ func touchAgent(ctx context.Context, q *sqlc.Queries, id agentIdentity) {
 	lastTouch.Store(k, now)
 	if err := q.TouchAgent(ctx, sqlc.TouchAgentParams{AgentID: id.AgentID, ResourceID: id.ResourceID}); err != nil {
 		log.Printf("agent auth: touch: %v", err)
-	}
-}
-
-// requireAgent authenticates a host agent by its Bearer key. Unknown or
-// revoked keys and deleted resources all give the same 401.
-func requireAgent(pool *pgxpool.Pool) func(http.Handler) http.Handler {
-	q := sqlc.New(pool)
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			key, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-			if !ok {
-				http.Error(w, "unauthorized", http.StatusUnauthorized)
-				return
-			}
-			id, err := authAgentKey(r.Context(), q, key)
-			if errors.Is(err, errAgentUnauthorized) {
-				http.Error(w, "unauthorized", http.StatusUnauthorized)
-				return
-			}
-			if err != nil {
-				log.Printf("agent auth: %v", err)
-				http.Error(w, "internal error", http.StatusInternalServerError)
-				return
-			}
-			touchAgent(r.Context(), q, id)
-			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), agentCtxKey{}, id)))
-		})
 	}
 }

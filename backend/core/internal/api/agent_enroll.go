@@ -2,10 +2,8 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"regexp"
 	"strings"
@@ -52,42 +50,15 @@ func enrollFail(status int, msg string) error { return &enrollError{status: stat
 
 var errBadEnrollToken = enrollFail(http.StatusUnauthorized, "invalid or expired enrollment token")
 
-// POST /agent/v1/enroll: a host agent trades an enrollment token for its own
-// key. The rule it enforces: no host may take over another host's resource.
-// A machine already enrolled elsewhere keeps its resource unless it proves
-// itself with its old key (or re-enrolls at the same site, which sends the
-// resource back to pending for a person to look at).
-func handleAgentEnroll(pool *pgxpool.Pool) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		r.Body = http.MaxBytesReader(w, r.Body, agentBodyLimit)
-		var body enrollRequest
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			var tooBig *http.MaxBytesError
-			if errors.As(err, &tooBig) {
-				http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
-				return
-			}
-			http.Error(w, "invalid JSON body", http.StatusBadRequest)
-			return
-		}
-		out, err := enroll(r.Context(), pool, body)
-		if err != nil {
-			var ee *enrollError
-			if errors.As(err, &ee) {
-				http.Error(w, ee.msg, ee.status)
-				return
-			}
-			log.Printf("agent enroll: %v", err)
-			http.Error(w, "could not enroll agent", http.StatusInternalServerError)
-			return
-		}
-		writeJSON(w, http.StatusOK, out)
-	}
-}
-
-// enroll checks the request, mints a key and runs enrollInTx in one
-// transaction. Shared by REST and gRPC. Every client-facing decision is an
-// *enrollError (with its HTTP status); any other error is internal.
+// enroll: a host agent trades an enrollment token for its own key. The rule
+// it enforces: no host may take over another host's resource. A machine
+// already enrolled elsewhere keeps its resource unless it proves itself with
+// its old key (or re-enrolls at the same site, which sends the resource back
+// to pending for a person to look at).
+//
+// It checks the request, mints a key and runs enrollInTx in one transaction.
+// Every client-facing decision is an *enrollError (with an HTTP status that
+// the gRPC service maps to a code); any other error is internal.
 func enroll(ctx context.Context, pool *pgxpool.Pool, body enrollRequest) (enrollResponse, error) {
 	if !machineIDPattern.MatchString(body.MachineID) {
 		return enrollResponse{}, enrollFail(http.StatusBadRequest, "machineId must be 32 lowercase hex characters")

@@ -35,7 +35,7 @@ func newAgentServiceHandler(pool *pgxpool.Pool) (string, http.Handler) {
 	)
 }
 
-// Enroll: the same decision as POST /agent/v1/enroll.
+// Enroll: the decision tree is in enroll (agent_enroll.go).
 func (s *agentService) Enroll(ctx context.Context, req *connect.Request[agentv1.EnrollRequest]) (*connect.Response[agentv1.EnrollResponse], error) {
 	m := req.Msg
 	out, err := enroll(ctx, s.pool, enrollRequest{
@@ -161,7 +161,7 @@ func (s *agentService) Connect(ctx context.Context, stream *connect.BidiStream[a
 				return err
 			}
 		case *agentv1.AgentMessage_Inventory:
-			// Same fields as PUT /agent/v1/inventory. No ack: a lost update is
+			// Agent-owned fields only (see agentInventory.fields). No ack: a lost update is
 			// simply sent again with the next one.
 			hostname, ip, attrs := inventoryFromProto(m.Inventory).fields()
 			if err := q.UpdateResourceInventory(ctx, sqlc.UpdateResourceInventoryParams{
@@ -196,7 +196,8 @@ func streamRevoked(id agentIdentity) error {
 	return connect.NewError(connect.CodeUnauthenticated, errors.New("agent key revoked"))
 }
 
-// storeBatch validates and stores one batch, like POST /agent/v1/metrics.
+// storeBatch validates and stores one batch. Points that already exist (a
+// resend after a lost ack) are skipped and counted as duplicates.
 // An invalid batch gives Ack{rejected, reason}: the agent drops it and never
 // resends it. err means a database failure (nothing acked, agent resends).
 func storeBatch(ctx context.Context, q *sqlc.Queries, id agentIdentity, b *agentv1.Batch) (*agentv1.Ack, error) {

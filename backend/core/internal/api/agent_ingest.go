@@ -4,9 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log"
 	"math"
-	"net/http"
 	"net/netip"
 	"regexp"
 	"strings"
@@ -15,7 +13,6 @@ import (
 
 	"github.com/clickmaster4285/nexus_infrastructure/backend/core/internal/db/sqlc"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // agentInventory is what a host agent reports about its machine, at enroll
@@ -131,50 +128,9 @@ type metricSample struct {
 	Values []metricValue `json:"values"`
 }
 
-type metricsRequest struct {
-	Samples []metricSample `json:"samples"`
-}
-
-// POST /agent/v1/metrics. The whole request is validated first (any bad
-// name, device or value is a 400); then points outside the accepted time
-// window are dropped and the rest are inserted at once. Points that already
-// exist (same resource, name, device and time: an agent's resend after a lost
-// reply) are skipped and counted as duplicates. The resource always comes
-// from the agent key, never from the body.
-func handleAgentMetrics(pool *pgxpool.Pool) http.HandlerFunc {
-	q := sqlc.New(pool)
-	return func(w http.ResponseWriter, r *http.Request) {
-		id, ok := agentFromContext(r.Context())
-		if !ok {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		r.Body = http.MaxBytesReader(w, r.Body, agentBodyLimit)
-		var body metricsRequest
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			http.Error(w, "invalid JSON body", http.StatusBadRequest)
-			return
-		}
-		if err := validateSamples(body.Samples); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		accepted, duplicates, dropped, err := ingestSamples(r.Context(), q, id.ResourceID, body.Samples, time.Now())
-		if err != nil {
-			log.Printf("agent metrics: insert: %v", err)
-			http.Error(w, "could not store metrics", http.StatusInternalServerError)
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]int{
-			"accepted":   accepted,
-			"duplicates": duplicates,
-			"dropped":    dropped,
-		})
-	}
-}
-
 // validateSamples checks a whole report before anything is stored. Its error
-// text is what the agent sees (REST 400 body, gRPC Ack.reason).
+// text is what the agent sees (Ack.reason). Points outside the accepted time
+// window are not errors: ingestSamples drops and counts them.
 func validateSamples(samples []metricSample) error {
 	total := 0
 	for _, s := range samples {
@@ -222,32 +178,4 @@ func ingestSamples(ctx context.Context, q *sqlc.Queries, resourceID pgtype.UUID,
 		return 0, 0, 0, err
 	}
 	return int(n), len(points.Times) - int(n), dropped, nil
-}
-
-// PUT /agent/v1/inventory: refresh the agent-owned fields only (hostname, ip
-// and agent attribute keys); name, tags, status and the rest stay with people.
-func handleAgentInventory(pool *pgxpool.Pool) http.HandlerFunc {
-	q := sqlc.New(pool)
-	return func(w http.ResponseWriter, r *http.Request) {
-		id, ok := agentFromContext(r.Context())
-		if !ok {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		r.Body = http.MaxBytesReader(w, r.Body, agentBodyLimit)
-		var inv agentInventory
-		if err := json.NewDecoder(r.Body).Decode(&inv); err != nil {
-			http.Error(w, "invalid JSON body", http.StatusBadRequest)
-			return
-		}
-		hostname, ip, attrs := inv.fields()
-		if err := q.UpdateResourceInventory(r.Context(), sqlc.UpdateResourceInventoryParams{
-			Hostname: hostname, Ip: ip, Attrs: attrs, ID: id.ResourceID,
-		}); err != nil {
-			log.Printf("agent inventory: %v", err)
-			http.Error(w, "could not update inventory", http.StatusInternalServerError)
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-	}
 }
