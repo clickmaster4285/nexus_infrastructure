@@ -1,11 +1,28 @@
 package wire
 
 import (
+	"strings"
+
 	agentv1 "github.com/clickmaster4285/nexus_infrastructure/backend/proto/gen/nexus/agent/v1"
 )
 
 // The buffer keeps samples as JSON (the types above). These conversions are
 // the only place where protobuf types meet them: at the gRPC client's edge.
+//
+// Every string goes through toUTF8: protobuf refuses to encode a string that
+// isn't valid UTF-8, and Linux allows any bytes in hostnames, mount points
+// and firmware (DMI) strings. One bad byte would fail every inventory send,
+// so nothing would ever be sent. Bad bytes become U+FFFD, as JSON did.
+
+func toUTF8(s string) string { return strings.ToValidUTF8(s, "\uFFFD") }
+
+func toUTF8List(in []string) []string {
+	out := make([]string, len(in))
+	for i, s := range in {
+		out[i] = toUTF8(s)
+	}
+	return out
+}
 
 // SampleToProto converts one sample. TimeMs is whole Unix milliseconds, so a
 // resend of the same buffered line carries exactly the same value and the
@@ -13,7 +30,7 @@ import (
 func SampleToProto(s Sample) *agentv1.Sample {
 	values := make([]*agentv1.Value, len(s.Values))
 	for i, v := range s.Values {
-		values[i] = &agentv1.Value{Name: v.Name, Device: v.Device, Value: v.Value}
+		values[i] = &agentv1.Value{Name: toUTF8(v.Name), Device: toUTF8(v.Device), Value: v.Value}
 	}
 	return &agentv1.Sample{TimeMs: s.Time.UnixMilli(), Values: values}
 }
@@ -21,31 +38,31 @@ func SampleToProto(s Sample) *agentv1.Sample {
 func InventoryToProto(v Inventory) *agentv1.Inventory {
 	disks := make([]*agentv1.Disk, len(v.Disks))
 	for i, d := range v.Disks {
-		disks[i] = &agentv1.Disk{Mount: d.Mount, TotalBytes: d.TotalBytes}
+		disks[i] = &agentv1.Disk{Mount: toUTF8(d.Mount), TotalBytes: d.TotalBytes}
 	}
 	return &agentv1.Inventory{
-		Hostname:     v.Hostname,
-		Os:           v.OS,
-		Kernel:       v.Kernel,
-		CpuModel:     v.CPUModel,
+		Hostname:     toUTF8(v.Hostname),
+		Os:           toUTF8(v.OS),
+		Kernel:       toUTF8(v.Kernel),
+		CpuModel:     toUTF8(v.CPUModel),
 		CpuCores:     int32(v.CPUCores),
 		MemoryBytes:  v.MemoryBytes,
-		PrimaryIp:    v.PrimaryIP,
-		Ips:          v.IPs,
-		Macs:         v.MACs,
+		PrimaryIp:    toUTF8(v.PrimaryIP),
+		Ips:          toUTF8List(v.IPs),
+		Macs:         toUTF8List(v.MACs),
 		Disks:        disks,
-		Vendor:       v.Vendor,
-		Model:        v.Model,
-		AgentVersion: v.AgentVersion,
+		Vendor:       toUTF8(v.Vendor),
+		Model:        toUTF8(v.Model),
+		AgentVersion: toUTF8(v.AgentVersion),
 	}
 }
 
 func EnrollToProto(r EnrollRequest) *agentv1.EnrollRequest {
 	return &agentv1.EnrollRequest{
-		Token:     r.Token,
-		MachineId: r.MachineID,
-		AgentKey:  r.AgentKey,
-		Version:   r.Version,
+		Token:     toUTF8(r.Token),
+		MachineId: toUTF8(r.MachineID),
+		AgentKey:  toUTF8(r.AgentKey),
+		Version:   toUTF8(r.Version),
 		Inventory: InventoryToProto(r.Inventory),
 	}
 }

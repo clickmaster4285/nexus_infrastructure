@@ -130,9 +130,12 @@ func (st *Stream) Receive() (*agentv1.ServerMessage, error) {
 // message has arrived, cancelling the context alone does not do that (found
 // 2026-12-11), so CloseResponse is required, e.g. for an ack timeout.
 func (st *Stream) Close() error {
+	// Cancel first: CloseResponse waits for the core's response headers,
+	// which a core stuck on the stream's first batch never sends; only the
+	// stream's context ends that wait. After a polite close the stream is
+	// already finished, so the cancel changes nothing on the wire.
 	_ = st.s.CloseRequest()
-	err := st.s.CloseResponse()
 	st.stop()
 	st.cancel()
-	return err
+	return st.s.CloseResponse()
 }
