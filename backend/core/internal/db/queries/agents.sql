@@ -73,3 +73,9 @@ WITH a AS (
     UPDATE agents SET last_seen_at = now() WHERE agents.id = sqlc.arg('agent_id')
 )
 UPDATE resources SET last_seen_at = now() WHERE resources.id = sqlc.arg('resource_id');
+
+-- name: UpdateAgentVersion :exec
+-- The version the agent reports in Hello (an in-place upgrade keeps the key,
+-- so enroll never sees it). No write when it hasn't changed.
+UPDATE agents SET version = sqlc.arg('version')::text
+WHERE id = sqlc.arg('agent_id') AND version <> sqlc.arg('version')::text;

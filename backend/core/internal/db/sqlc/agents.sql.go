@@ -277,6 +277,23 @@ func (q *Queries) TouchAgent(ctx context.Context, arg TouchAgentParams) error {
 	return err
 }
 
+const updateAgentVersion = `-- name: UpdateAgentVersion :exec
+UPDATE agents SET version = $1::text
+WHERE id = $2 AND version <> $1::text
+`
+
+type UpdateAgentVersionParams struct {
+	Version string      `json:"version"`
+	AgentID pgtype.UUID `json:"agent_id"`
+}
+
+// The version the agent reports in Hello (an in-place upgrade keeps the key,
+// so enroll never sees it). No write when it hasn't changed.
+func (q *Queries) UpdateAgentVersion(ctx context.Context, arg UpdateAgentVersionParams) error {
+	_, err := q.db.Exec(ctx, updateAgentVersion, arg.Version, arg.AgentID)
+	return err
+}
+
 const updateResourceInventory = `-- name: UpdateResourceInventory :exec
 UPDATE resources SET
     hostname   = $1::text,

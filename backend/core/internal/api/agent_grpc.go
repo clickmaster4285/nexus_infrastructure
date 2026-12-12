@@ -146,8 +146,16 @@ func (s *agentService) Connect(ctx context.Context, stream *connect.BidiStream[a
 
 		switch m := msg.GetMsg().(type) {
 		case *agentv1.AgentMessage_Hello:
+			version := cleanString(strings.TrimSpace(m.Hello.GetVersion()), maxStringLen)
 			log.Printf("agent stream: %s connected (resource %s, version %q)",
-				id.AgentID, id.ResourceID, cleanString(m.Hello.GetVersion(), maxStringLen))
+				id.AgentID, id.ResourceID, version)
+			// Keep agents.version current after an in-place upgrade. A failure
+			// is only logged: the stream doesn't depend on it.
+			if version != "" {
+				if err := q.UpdateAgentVersion(ctx, sqlc.UpdateAgentVersionParams{AgentID: id.AgentID, Version: version}); err != nil {
+					log.Printf("agent stream: %s version: %v", id.AgentID, err)
+				}
+			}
 		case *agentv1.AgentMessage_Batch:
 			ack, err := storeBatch(ctx, q, id, m.Batch)
 			if err != nil {
