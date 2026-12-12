@@ -84,22 +84,37 @@ func (c *Client) Enroll(ctx context.Context, r wire.EnrollRequest) (wire.EnrollR
 	return wire.EnrollFromProto(resp.Msg), nil
 }
 
+// ShutdownGrace is how long a stream outlives the cancel of Open's ctx, so
+// the caller can end it politely with CloseSend first. A var for tests.
+var ShutdownGrace = 3 * time.Second
+
 // Stream is one open AgentService.Connect stream. Send and Receive may run
 // in different goroutines; Close may be called from any goroutine.
 type Stream struct {
 	s      *connect.BidiStreamForClient[agentv1.AgentMessage, agentv1.ServerMessage]
 	cancel context.CancelFunc
+	stop   func() bool
 }
 
 // Open starts a stream authenticated with the current c.Key. Nothing is sent
 // until the first Send; a refused key shows up as ErrUnauthorized there or
 // at the first Receive.
+//
+// Cancelling ctx (agent shutdown) does not reset the stream at once: that
+// would show up on the core as "canceled". The stream is reset only
+// ShutdownGrace later, as a safety net; meanwhile the caller calls CloseSend.
 func (c *Client) Open(ctx context.Context) *Stream {
-	ctx, cancel := context.WithCancel(ctx)
-	s := c.rpc.Connect(ctx)
+	sctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	grace := ShutdownGrace
+	stop := context.AfterFunc(ctx, func() { time.AfterFunc(grace, cancel) })
+	s := c.rpc.Connect(sctx)
 	s.RequestHeader().Set("Authorization", "Bearer "+c.Key)
-	return &Stream{s: s, cancel: cancel}
+	return &Stream{s: s, cancel: cancel, stop: stop}
 }
+
+// CloseSend tells the core that nothing more will be sent (half-close).
+// The core then ends the stream cleanly, and Receive returns io.EOF.
+func (st *Stream) CloseSend() error { return st.s.CloseRequest() }
 
 // Send sends one message. io.EOF means the server already ended the stream:
 // Receive then returns the reason.
@@ -117,6 +132,7 @@ func (st *Stream) Receive() (*agentv1.ServerMessage, error) {
 func (st *Stream) Close() error {
 	_ = st.s.CloseRequest()
 	err := st.s.CloseResponse()
+	st.stop()
 	st.cancel()
 	return err
 }

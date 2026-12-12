@@ -40,6 +40,9 @@ const (
 	defaultIntervalS    = 15
 	unauthorizedDelay   = 60 * time.Second
 	ackTimeoutDefault   = 30 * time.Second
+	// closeWait: how long shutdown waits for the core to end the stream
+	// after the half-close (under client.ShutdownGrace, so no reset first).
+	closeWait = 2 * time.Second
 )
 
 // Test hooks.
@@ -385,6 +388,21 @@ func (a *agent) session(ctx context.Context, backoff *time.Duration) error {
 			}
 		}
 	}()
+	// Shutdown: half-close so the core ends the stream cleanly ("closed by
+	// the agent"), and wait briefly for that before the deferred Close.
+	politeClose := func() error {
+		_ = st.CloseSend()
+		deadline := time.After(closeWait)
+		for {
+			select {
+			case <-recvErr:
+				return ctx.Err()
+			case <-msgs: // a late ack; drained so the receiver reaches the end
+			case <-deadline:
+				return ctx.Err()
+			}
+		}
+	}
 	// A failed Send usually means the core ended the stream; Receive has the reason.
 	sendErr := func(err error) error {
 		select {
@@ -411,7 +429,7 @@ func (a *agent) session(ctx context.Context, backoff *time.Duration) error {
 		if msg == nil {
 			select {
 			case <-ctx.Done():
-				return ctx.Err()
+				return politeClose()
 			case err := <-recvErr:
 				return err
 			case <-msgs: // nothing is expected while idle
@@ -429,6 +447,11 @@ func (a *agent) session(ctx context.Context, backoff *time.Duration) error {
 		}
 		ack, err := waitAck(ctx, seq, msgs, recvErr)
 		if err != nil {
+			if ctx.Err() != nil {
+				// Not committed: the batch is resent after the restart, and
+				// the core skips it as duplicates if it was stored.
+				return politeClose()
+			}
 			return err
 		}
 		a.commit(b)
