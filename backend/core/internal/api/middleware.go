@@ -18,25 +18,40 @@ func UserFromContext(ctx context.Context) (sqlc.User, bool) {
 	return u, ok
 }
 
-// loadUserFromRequest: cookie → session → user (same rules as /auth/me).
-func loadUserFromRequest(r *http.Request, q *sqlc.Queries) (sqlc.User, error) {
-	c, err := r.Cookie(sessionCookieName)
-	if err != nil || c.Value == "" {
+// sessionUserFromHeader: Cookie header → session → user.
+// Used by REST (loadUserFromRequest) and by the metrics watch stream
+// recheck, which only has the original request headers, not a full *http.Request.
+func sessionUserFromHeader(ctx context.Context, q *sqlc.Queries, h http.Header) (sqlc.User, error) {
+	raw := cookieValueFromHeader(h, sessionCookieName)
+	if raw == "" {
 		return sqlc.User{}, errUnauthorized
 	}
-	sess, err := q.GetSessionByTokenHash(r.Context(), hashToken(c.Value))
+	sess, err := q.GetSessionByTokenHash(ctx, hashToken(raw))
 	if err != nil {
 		return sqlc.User{}, errUnauthorized
 	}
 	if sess.ExpiresAt.Valid && sess.ExpiresAt.Time.Before(time.Now()) {
-		_ = q.DeleteSessionByTokenHash(r.Context(), hashToken(c.Value))
+		_ = q.DeleteSessionByTokenHash(ctx, hashToken(raw))
 		return sqlc.User{}, errUnauthorized
 	}
-	user, err := q.GetUserByID(r.Context(), sess.UserID)
+	user, err := q.GetUserByID(ctx, sess.UserID)
 	if err != nil {
 		return sqlc.User{}, errUnauthorized
 	}
 	return user, nil
+}
+
+func cookieValueFromHeader(h http.Header, name string) string {
+	c, err := (&http.Request{Header: h}).Cookie(name)
+	if err != nil || c.Value == "" {
+		return ""
+	}
+	return c.Value
+}
+
+// loadUserFromRequest: cookie → session → user (same rules as /auth/me).
+func loadUserFromRequest(r *http.Request, q *sqlc.Queries) (sqlc.User, error) {
+	return sessionUserFromHeader(r.Context(), q, r.Header)
 }
 
 var errUnauthorized = errStr("unauthorized")

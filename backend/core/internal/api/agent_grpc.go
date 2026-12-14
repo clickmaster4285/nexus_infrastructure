@@ -168,6 +168,14 @@ func (s *agentService) Connect(ctx context.Context, stream *connect.BidiStream[a
 				log.Printf("agent stream: %s ended while sending ack %d: %v", id.AgentID, ack.GetSeq(), err)
 				return err
 			}
+			// Fan out to open browser watches (live=false = stored 15 s batch).
+			// Rejected batches were not stored — don't show them either.
+			if !ack.GetRejected() {
+				metricWatchers.publish(id.ResourceID.String(), watchEvent{
+					samples: toWatchSamples(m.Batch.GetSamples()),
+					live:    false,
+				})
+			}
 		case *agentv1.AgentMessage_Inventory:
 			// Agent-owned fields only (see agentInventory.fields). No ack: a lost update is
 			// simply sent again with the next one.

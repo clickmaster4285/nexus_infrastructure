@@ -22,7 +22,9 @@ func withCORS(next http.Handler) http.Handler {
 		if _, ok := origins[origin]; ok {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Access-Control-Allow-Credentials", "true")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+			// Connect streams send Connect-Protocol-Version (and sometimes
+			// Connect-Timeout-Ms); browsers refuse the request if these aren't listed.
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Connect-Protocol-Version, Connect-Timeout-Ms")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 			w.Header().Add("Vary", "Origin")
 		}

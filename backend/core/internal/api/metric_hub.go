@@ -1,0 +1,159 @@
+package api
+
+import (
+	"sync"
+	"time"
+
+	agentv1 "github.com/clickmaster4285/nexus_infrastructure/backend/proto/gen/nexus/agent/v1"
+	metricsv1 "github.com/clickmaster4285/nexus_infrastructure/backend/proto/gen/nexus/metrics/v1"
+)
+
+// watchEvent is one message the hub fans out to every open browser watch
+// for a resource. live=false means a normal stored 15 s batch; live=true
+// (Task 3) means a 2 s sample that was never written to the DB.
+type watchEvent struct {
+	samples []*metricsv1.MetricSample
+	live    bool
+}
+
+// watcher is one browser tab's subscription. events is buffered so a slow
+// tab does not stall ingest; when the buffer fills we drop that watcher
+// instead of blocking (see publish).
+type watcher struct {
+	events   chan watchEvent
+	dropped  chan struct{}
+	live     bool // this watch asked for 2 s live sampling
+	dropOnce sync.Once
+}
+
+func (w *watcher) markDropped() {
+	w.dropOnce.Do(func() { close(w.dropped) })
+}
+
+// metricHub fans metric events out to open WatchMetrics streams.
+// Same idea as agentHub, but for browsers instead of agents.
+type metricHub struct {
+	mu       sync.Mutex
+	watchers map[string]map[*watcher]struct{} // resource id → open watches
+}
+
+func newMetricHub() *metricHub {
+	return &metricHub{watchers: make(map[string]map[*watcher]struct{})}
+}
+
+// metricWatchers is the one hub for the process.
+var metricWatchers = newMetricHub()
+
+// How many events a slow watcher may lag before we drop it.
+const watchBuffer = 64
+
+// Tunables as vars so scratch tests can shorten them.
+var watchHeartbeatEvery = 20 * time.Second
+var watchSessionRecheckEvery = 60 * time.Second
+
+// subscribe registers a watcher for resourceID.
+// events gets every published event (buffer watchBuffer).
+// dropped is closed if the watcher fell behind (its events are then discarded).
+// cancel is safe to call twice.
+func (h *metricHub) subscribe(resourceID string, live bool) (events <-chan watchEvent, dropped <-chan struct{}, cancel func()) {
+	w := &watcher{
+		events:  make(chan watchEvent, watchBuffer),
+		dropped: make(chan struct{}),
+		live:    live,
+	}
+
+	h.mu.Lock()
+	set := h.watchers[resourceID]
+	if set == nil {
+		set = make(map[*watcher]struct{})
+		h.watchers[resourceID] = set
+	}
+	set[w] = struct{}{}
+	h.mu.Unlock()
+
+	var once sync.Once
+	cancel = func() {
+		once.Do(func() {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			set := h.watchers[resourceID]
+			if _, ok := set[w]; !ok {
+				return // already dropped or cancelled
+			}
+			delete(set, w)
+			if len(set) == 0 {
+				delete(h.watchers, resourceID)
+			}
+		})
+	}
+	return w.events, w.dropped, cancel
+}
+
+// publish sends ev to every watcher of resourceID. It never blocks: a
+// watcher whose buffer is full is removed and its dropped channel closed,
+// so a stalled browser cannot slow ingest or the agent stream.
+func (h *metricHub) publish(resourceID string, ev watchEvent) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	set := h.watchers[resourceID]
+	if len(set) == 0 {
+		return
+	}
+
+	var slow []*watcher
+	for w := range set {
+		select {
+		case w.events <- ev:
+		default:
+			slow = append(slow, w)
+		}
+	}
+	for _, w := range slow {
+		delete(set, w)
+		w.markDropped()
+	}
+	if len(set) == 0 {
+		delete(h.watchers, resourceID)
+	}
+}
+
+// liveWanted is true when at least one open watch asked for live sampling.
+// Task 3 uses this to decide whether to send SetLive to the agent.
+func (h *metricHub) liveWanted(resourceID string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for w := range h.watchers[resourceID] {
+		if w.live {
+			return true
+		}
+	}
+	return false
+}
+
+// toWatchSamples maps agent samples onto the browser wire types.
+func toWatchSamples(samples []*agentv1.Sample) []*metricsv1.MetricSample {
+	out := make([]*metricsv1.MetricSample, 0, len(samples))
+	for _, s := range samples {
+		if s == nil {
+			continue
+		}
+		vals := s.GetValues()
+		mv := make([]*metricsv1.MetricValue, 0, len(vals))
+		for _, v := range vals {
+			if v == nil {
+				continue
+			}
+			mv = append(mv, &metricsv1.MetricValue{
+				Name:   v.GetName(),
+				Device: v.GetDevice(),
+				Value:  v.GetValue(),
+			})
+		}
+		out = append(out, &metricsv1.MetricSample{
+			TimeMs: s.GetTimeMs(),
+			Values: mv,
+		})
+	}
+	return out
+}
