@@ -1,0 +1,36 @@
+syntax = "proto3";
+
+// Browser <-> core: live metrics for one resource (live connections Step 4).
+// Served by Connect on the API's port, behind the same cookie login as REST.
+package nexus.metrics.v1;
+
+option go_package = "github.com/clickmaster4285/nexus_infrastructure/backend/proto/gen/nexus/metrics/v1;metricsv1";
+
+service MetricsService {
+  // One stream per browser tab. To switch live on or off the browser opens
+  // a new stream (it can't send on this one).
+  rpc WatchMetrics(WatchMetricsRequest) returns (stream WatchMetricsResponse);
+}
+
+message WatchMetricsRequest {
+  string resource_id = 1;
+  // true: ask the agent for 2 s live samples while this stream is open
+  // (only the 1h chart, page visible and in use).
+  bool live = 2;
+}
+
+message MetricValue {
+  string name = 1;
+  string device = 2;
+  double value = 3;
+}
+
+message MetricSample {
+  int64 time_ms = 1; // Unix milliseconds
+  repeated MetricValue values = 2;
+}
+
+message WatchMetricsResponse {
+  repeated MetricSample samples = 1; // empty: heartbeat (every 20 s)
+  bool live = 2;                     // true: 2 s live sample, never stored; false: stored 15 s batch
+}

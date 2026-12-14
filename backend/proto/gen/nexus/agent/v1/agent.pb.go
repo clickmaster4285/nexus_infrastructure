@@ -571,8 +571,8 @@ func (x *Batch) GetSamples() []*Sample {
 	return nil
 }
 
-// Agent -> core. Step 4 adds LiveSample as field 4; a core without it
-// ignores the unknown field.
+// Agent -> core. A core older than live connections Step 4 ignores
+// LiveSample (unknown field).
 type AgentMessage struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Msg:
@@ -580,6 +580,7 @@ type AgentMessage struct {
 	//	*AgentMessage_Hello
 	//	*AgentMessage_Batch
 	//	*AgentMessage_Inventory
+	//	*AgentMessage_LiveSample
 	Msg           isAgentMessage_Msg `protobuf_oneof:"msg"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -649,6 +650,15 @@ func (x *AgentMessage) GetInventory() *Inventory {
 	return nil
 }
 
+func (x *AgentMessage) GetLiveSample() *LiveSample {
+	if x != nil {
+		if x, ok := x.Msg.(*AgentMessage_LiveSample); ok {
+			return x.LiveSample
+		}
+	}
+	return nil
+}
+
 type isAgentMessage_Msg interface {
 	isAgentMessage_Msg()
 }
@@ -665,11 +675,64 @@ type AgentMessage_Inventory struct {
 	Inventory *Inventory `protobuf:"bytes,3,opt,name=inventory,proto3,oneof"`
 }
 
+type AgentMessage_LiveSample struct {
+	LiveSample *LiveSample `protobuf:"bytes,4,opt,name=live_sample,json=liveSample,proto3,oneof"`
+}
+
 func (*AgentMessage_Hello) isAgentMessage_Msg() {}
 
 func (*AgentMessage_Batch) isAgentMessage_Msg() {}
 
 func (*AgentMessage_Inventory) isAgentMessage_Msg() {}
+
+func (*AgentMessage_LiveSample) isAgentMessage_Msg() {}
+
+// Live samples (every interval_seconds of the last SetLive) while someone
+// watches this host's 1h chart. They go to the watching browsers only: no
+// seq, never acked, never buffered, never stored.
+type LiveSample struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Samples       []*Sample              `protobuf:"bytes,1,rep,name=samples,proto3" json:"samples,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LiveSample) Reset() {
+	*x = LiveSample{}
+	mi := &file_nexus_agent_v1_agent_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LiveSample) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LiveSample) ProtoMessage() {}
+
+func (x *LiveSample) ProtoReflect() protoreflect.Message {
+	mi := &file_nexus_agent_v1_agent_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LiveSample.ProtoReflect.Descriptor instead.
+func (*LiveSample) Descriptor() ([]byte, []int) {
+	return file_nexus_agent_v1_agent_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *LiveSample) GetSamples() []*Sample {
+	if x != nil {
+		return x.Samples
+	}
+	return nil
+}
 
 // rejected: the batch is invalid and must be dropped, never retried;
 // reason says why. Any other failure closes the stream instead, and the
@@ -688,7 +751,7 @@ type Ack struct {
 
 func (x *Ack) Reset() {
 	*x = Ack{}
-	mi := &file_nexus_agent_v1_agent_proto_msgTypes[9]
+	mi := &file_nexus_agent_v1_agent_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -700,7 +763,7 @@ func (x *Ack) String() string {
 func (*Ack) ProtoMessage() {}
 
 func (x *Ack) ProtoReflect() protoreflect.Message {
-	mi := &file_nexus_agent_v1_agent_proto_msgTypes[9]
+	mi := &file_nexus_agent_v1_agent_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -713,7 +776,7 @@ func (x *Ack) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Ack.ProtoReflect.Descriptor instead.
 func (*Ack) Descriptor() ([]byte, []int) {
-	return file_nexus_agent_v1_agent_proto_rawDescGZIP(), []int{9}
+	return file_nexus_agent_v1_agent_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *Ack) GetSeq() uint64 {
@@ -758,13 +821,13 @@ func (x *Ack) GetReason() string {
 	return ""
 }
 
-// Core -> agent. Step 4 adds SetLive as field 2; an agent without it
-// ignores the unknown field.
+// Core -> agent. An agent older than 0.3.0 ignores SetLive (unknown field).
 type ServerMessage struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Msg:
 	//
 	//	*ServerMessage_Ack
+	//	*ServerMessage_SetLive
 	Msg           isServerMessage_Msg `protobuf_oneof:"msg"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -772,7 +835,7 @@ type ServerMessage struct {
 
 func (x *ServerMessage) Reset() {
 	*x = ServerMessage{}
-	mi := &file_nexus_agent_v1_agent_proto_msgTypes[10]
+	mi := &file_nexus_agent_v1_agent_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -784,7 +847,7 @@ func (x *ServerMessage) String() string {
 func (*ServerMessage) ProtoMessage() {}
 
 func (x *ServerMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_nexus_agent_v1_agent_proto_msgTypes[10]
+	mi := &file_nexus_agent_v1_agent_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -797,7 +860,7 @@ func (x *ServerMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ServerMessage.ProtoReflect.Descriptor instead.
 func (*ServerMessage) Descriptor() ([]byte, []int) {
-	return file_nexus_agent_v1_agent_proto_rawDescGZIP(), []int{10}
+	return file_nexus_agent_v1_agent_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *ServerMessage) GetMsg() isServerMessage_Msg {
@@ -816,6 +879,15 @@ func (x *ServerMessage) GetAck() *Ack {
 	return nil
 }
 
+func (x *ServerMessage) GetSetLive() *SetLive {
+	if x != nil {
+		if x, ok := x.Msg.(*ServerMessage_SetLive); ok {
+			return x.SetLive
+		}
+	}
+	return nil
+}
+
 type isServerMessage_Msg interface {
 	isServerMessage_Msg()
 }
@@ -824,7 +896,68 @@ type ServerMessage_Ack struct {
 	Ack *Ack `protobuf:"bytes,1,opt,name=ack,proto3,oneof"`
 }
 
+type ServerMessage_SetLive struct {
+	SetLive *SetLive `protobuf:"bytes,2,opt,name=set_live,json=setLive,proto3,oneof"`
+}
+
 func (*ServerMessage_Ack) isServerMessage_Msg() {}
+
+func (*ServerMessage_SetLive) isServerMessage_Msg() {}
+
+// Start, renew or stop live sampling. interval_seconds 0 = stop. The agent
+// stops by itself if no renewal arrives within ttl_seconds, or when the
+// stream ends, so a crashed core or browser can't leave it sampling.
+type SetLive struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	IntervalSeconds uint32                 `protobuf:"varint,1,opt,name=interval_seconds,json=intervalSeconds,proto3" json:"interval_seconds,omitempty"`
+	TtlSeconds      uint32                 `protobuf:"varint,2,opt,name=ttl_seconds,json=ttlSeconds,proto3" json:"ttl_seconds,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *SetLive) Reset() {
+	*x = SetLive{}
+	mi := &file_nexus_agent_v1_agent_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetLive) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetLive) ProtoMessage() {}
+
+func (x *SetLive) ProtoReflect() protoreflect.Message {
+	mi := &file_nexus_agent_v1_agent_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetLive.ProtoReflect.Descriptor instead.
+func (*SetLive) Descriptor() ([]byte, []int) {
+	return file_nexus_agent_v1_agent_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *SetLive) GetIntervalSeconds() uint32 {
+	if x != nil {
+		return x.IntervalSeconds
+	}
+	return 0
+}
+
+func (x *SetLive) GetTtlSeconds() uint32 {
+	if x != nil {
+		return x.TtlSeconds
+	}
+	return 0
+}
 
 var File_nexus_agent_v1_agent_proto protoreflect.FileDescriptor
 
@@ -875,12 +1008,17 @@ const file_nexus_agent_v1_agent_proto_rawDesc = "" +
 	"\aversion\x18\x01 \x01(\tR\aversion\"K\n" +
 	"\x05Batch\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\x120\n" +
-	"\asamples\x18\x02 \x03(\v2\x16.nexus.agent.v1.SampleR\asamples\"\xae\x01\n" +
+	"\asamples\x18\x02 \x03(\v2\x16.nexus.agent.v1.SampleR\asamples\"\xed\x01\n" +
 	"\fAgentMessage\x12-\n" +
 	"\x05hello\x18\x01 \x01(\v2\x15.nexus.agent.v1.HelloH\x00R\x05hello\x12-\n" +
 	"\x05batch\x18\x02 \x01(\v2\x15.nexus.agent.v1.BatchH\x00R\x05batch\x129\n" +
-	"\tinventory\x18\x03 \x01(\v2\x19.nexus.agent.v1.InventoryH\x00R\tinventoryB\x05\n" +
-	"\x03msg\"\xa1\x01\n" +
+	"\tinventory\x18\x03 \x01(\v2\x19.nexus.agent.v1.InventoryH\x00R\tinventory\x12=\n" +
+	"\vlive_sample\x18\x04 \x01(\v2\x1a.nexus.agent.v1.LiveSampleH\x00R\n" +
+	"liveSampleB\x05\n" +
+	"\x03msg\">\n" +
+	"\n" +
+	"LiveSample\x120\n" +
+	"\asamples\x18\x01 \x03(\v2\x16.nexus.agent.v1.SampleR\asamples\"\xa1\x01\n" +
 	"\x03Ack\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12\x1a\n" +
 	"\baccepted\x18\x02 \x01(\rR\baccepted\x12\x1e\n" +
@@ -889,10 +1027,15 @@ const file_nexus_agent_v1_agent_proto_rawDesc = "" +
 	"duplicates\x12\x18\n" +
 	"\adropped\x18\x04 \x01(\rR\adropped\x12\x1a\n" +
 	"\brejected\x18\x05 \x01(\bR\brejected\x12\x16\n" +
-	"\x06reason\x18\x06 \x01(\tR\x06reason\"?\n" +
+	"\x06reason\x18\x06 \x01(\tR\x06reason\"u\n" +
 	"\rServerMessage\x12'\n" +
-	"\x03ack\x18\x01 \x01(\v2\x13.nexus.agent.v1.AckH\x00R\x03ackB\x05\n" +
-	"\x03msg2\xa3\x01\n" +
+	"\x03ack\x18\x01 \x01(\v2\x13.nexus.agent.v1.AckH\x00R\x03ack\x124\n" +
+	"\bset_live\x18\x02 \x01(\v2\x17.nexus.agent.v1.SetLiveH\x00R\asetLiveB\x05\n" +
+	"\x03msg\"U\n" +
+	"\aSetLive\x12)\n" +
+	"\x10interval_seconds\x18\x01 \x01(\rR\x0fintervalSeconds\x12\x1f\n" +
+	"\vttl_seconds\x18\x02 \x01(\rR\n" +
+	"ttlSeconds2\xa3\x01\n" +
 	"\fAgentService\x12G\n" +
 	"\x06Enroll\x12\x1d.nexus.agent.v1.EnrollRequest\x1a\x1e.nexus.agent.v1.EnrollResponse\x12J\n" +
 	"\aConnect\x12\x1c.nexus.agent.v1.AgentMessage\x1a\x1d.nexus.agent.v1.ServerMessage(\x010\x01BZZXgithub.com/clickmaster4285/nexus_infrastructure/backend/proto/gen/nexus/agent/v1;agentv1b\x06proto3"
@@ -909,7 +1052,7 @@ func file_nexus_agent_v1_agent_proto_rawDescGZIP() []byte {
 	return file_nexus_agent_v1_agent_proto_rawDescData
 }
 
-var file_nexus_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_nexus_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
 var file_nexus_agent_v1_agent_proto_goTypes = []any{
 	(*Value)(nil),          // 0: nexus.agent.v1.Value
 	(*Sample)(nil),         // 1: nexus.agent.v1.Sample
@@ -920,8 +1063,10 @@ var file_nexus_agent_v1_agent_proto_goTypes = []any{
 	(*Hello)(nil),          // 6: nexus.agent.v1.Hello
 	(*Batch)(nil),          // 7: nexus.agent.v1.Batch
 	(*AgentMessage)(nil),   // 8: nexus.agent.v1.AgentMessage
-	(*Ack)(nil),            // 9: nexus.agent.v1.Ack
-	(*ServerMessage)(nil),  // 10: nexus.agent.v1.ServerMessage
+	(*LiveSample)(nil),     // 9: nexus.agent.v1.LiveSample
+	(*Ack)(nil),            // 10: nexus.agent.v1.Ack
+	(*ServerMessage)(nil),  // 11: nexus.agent.v1.ServerMessage
+	(*SetLive)(nil),        // 12: nexus.agent.v1.SetLive
 }
 var file_nexus_agent_v1_agent_proto_depIdxs = []int32{
 	0,  // 0: nexus.agent.v1.Sample.values:type_name -> nexus.agent.v1.Value
@@ -931,16 +1076,19 @@ var file_nexus_agent_v1_agent_proto_depIdxs = []int32{
 	6,  // 4: nexus.agent.v1.AgentMessage.hello:type_name -> nexus.agent.v1.Hello
 	7,  // 5: nexus.agent.v1.AgentMessage.batch:type_name -> nexus.agent.v1.Batch
 	3,  // 6: nexus.agent.v1.AgentMessage.inventory:type_name -> nexus.agent.v1.Inventory
-	9,  // 7: nexus.agent.v1.ServerMessage.ack:type_name -> nexus.agent.v1.Ack
-	4,  // 8: nexus.agent.v1.AgentService.Enroll:input_type -> nexus.agent.v1.EnrollRequest
-	8,  // 9: nexus.agent.v1.AgentService.Connect:input_type -> nexus.agent.v1.AgentMessage
-	5,  // 10: nexus.agent.v1.AgentService.Enroll:output_type -> nexus.agent.v1.EnrollResponse
-	10, // 11: nexus.agent.v1.AgentService.Connect:output_type -> nexus.agent.v1.ServerMessage
-	10, // [10:12] is the sub-list for method output_type
-	8,  // [8:10] is the sub-list for method input_type
-	8,  // [8:8] is the sub-list for extension type_name
-	8,  // [8:8] is the sub-list for extension extendee
-	0,  // [0:8] is the sub-list for field type_name
+	9,  // 7: nexus.agent.v1.AgentMessage.live_sample:type_name -> nexus.agent.v1.LiveSample
+	1,  // 8: nexus.agent.v1.LiveSample.samples:type_name -> nexus.agent.v1.Sample
+	10, // 9: nexus.agent.v1.ServerMessage.ack:type_name -> nexus.agent.v1.Ack
+	12, // 10: nexus.agent.v1.ServerMessage.set_live:type_name -> nexus.agent.v1.SetLive
+	4,  // 11: nexus.agent.v1.AgentService.Enroll:input_type -> nexus.agent.v1.EnrollRequest
+	8,  // 12: nexus.agent.v1.AgentService.Connect:input_type -> nexus.agent.v1.AgentMessage
+	5,  // 13: nexus.agent.v1.AgentService.Enroll:output_type -> nexus.agent.v1.EnrollResponse
+	11, // 14: nexus.agent.v1.AgentService.Connect:output_type -> nexus.agent.v1.ServerMessage
+	13, // [13:15] is the sub-list for method output_type
+	11, // [11:13] is the sub-list for method input_type
+	11, // [11:11] is the sub-list for extension type_name
+	11, // [11:11] is the sub-list for extension extendee
+	0,  // [0:11] is the sub-list for field type_name
 }
 
 func init() { file_nexus_agent_v1_agent_proto_init() }
@@ -952,9 +1100,11 @@ func file_nexus_agent_v1_agent_proto_init() {
 		(*AgentMessage_Hello)(nil),
 		(*AgentMessage_Batch)(nil),
 		(*AgentMessage_Inventory)(nil),
+		(*AgentMessage_LiveSample)(nil),
 	}
-	file_nexus_agent_v1_agent_proto_msgTypes[10].OneofWrappers = []any{
+	file_nexus_agent_v1_agent_proto_msgTypes[11].OneofWrappers = []any{
 		(*ServerMessage_Ack)(nil),
+		(*ServerMessage_SetLive)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -962,7 +1112,7 @@ func file_nexus_agent_v1_agent_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_nexus_agent_v1_agent_proto_rawDesc), len(file_nexus_agent_v1_agent_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   11,
+			NumMessages:   13,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

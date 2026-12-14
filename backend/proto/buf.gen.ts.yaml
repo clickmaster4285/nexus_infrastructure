@@ -1,0 +1,8 @@
+# TypeScript for the browser (metrics service only):
+#   buf generate --template buf.gen.ts.yaml --path nexus/metrics
+# Needs `npm install` in frontend/ first (protoc-gen-es is a devDependency).
+version: v2
+plugins:
+  - local: ../../frontend/node_modules/.bin/protoc-gen-es
+    out: ../../frontend/src/gen
+    opt: target=ts

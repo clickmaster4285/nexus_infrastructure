@@ -73,14 +73,22 @@ message Batch {
   repeated Sample samples = 2;
 }
 
-// Agent -> core. Step 4 adds LiveSample as field 4; a core without it
-// ignores the unknown field.
+// Agent -> core. A core older than live connections Step 4 ignores
+// LiveSample (unknown field).
 message AgentMessage {
   oneof msg {
     Hello hello = 1;
     Batch batch = 2;
     Inventory inventory = 3;
+    LiveSample live_sample = 4;
   }
+}
+
+// Live samples (every interval_seconds of the last SetLive) while someone
+// watches this host's 1h chart. They go to the watching browsers only: no
+// seq, never acked, never buffered, never stored.
+message LiveSample {
+  repeated Sample samples = 1;
 }
 
 // rejected: the batch is invalid and must be dropped, never retried;
@@ -95,10 +103,18 @@ message Ack {
   string reason = 6;
 }
 
-// Core -> agent. Step 4 adds SetLive as field 2; an agent without it
-// ignores the unknown field.
+// Core -> agent. An agent older than 0.3.0 ignores SetLive (unknown field).
 message ServerMessage {
   oneof msg {
     Ack ack = 1;
+    SetLive set_live = 2;
   }
+}
+
+// Start, renew or stop live sampling. interval_seconds 0 = stop. The agent
+// stops by itself if no renewal arrives within ttl_seconds, or when the
+// stream ends, so a crashed core or browser can't leave it sampling.
+message SetLive {
+  uint32 interval_seconds = 1;
+  uint32 ttl_seconds = 2;
 }
