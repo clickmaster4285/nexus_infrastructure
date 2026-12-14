@@ -60,6 +60,16 @@ func (s *agentService) Enroll(ctx context.Context, req *connect.Request[agentv1.
 // A var so the scratch tests can shorten it.
 var agentRecheckEvery = 60 * time.Second
 
+// Live sampling while a browser watches the 1h chart (never stored).
+const (
+	liveIntervalSeconds = 2
+	liveTTLSeconds      = 60
+)
+
+// liveRenewEvery: how often we re-send SetLive{2,60} while live is on.
+// A var so scratch tests can shorten it.
+var liveRenewEvery = 30 * time.Second
+
 // Connect: one long-lived stream per agent. The agent is identified once,
 // when the stream opens, by "authorization: Bearer <key>" in the request
 // headers; never by anything inside a message. Every message counts as a
@@ -78,12 +88,48 @@ func (s *agentService) Connect(ctx context.Context, stream *connect.BidiStream[a
 	// From here a revoke, delete or re-enroll fires `closed`. Checking the key
 	// once more after registering closes the gap where a revoke lands between
 	// the first check and register (it would otherwise wait for the recheck).
-	closed, unregister := agentStreams.register(id.ResourceID.String())
+	rid := id.ResourceID.String()
+	closed, liveChanged, unregister := agentStreams.register(rid)
 	defer unregister()
 	if _, err := streamAuth(ctx, q, key); err != nil {
 		return err
 	}
 	touchAgent(ctx, q, id)
+
+	liveOn := false
+	sendLive := func() error {
+		if metricWatchers.liveWanted(rid) {
+			if err := stream.Send(&agentv1.ServerMessage{Msg: &agentv1.ServerMessage_SetLive{
+				SetLive: &agentv1.SetLive{
+					IntervalSeconds: liveIntervalSeconds,
+					TtlSeconds:      liveTTLSeconds,
+				},
+			}}); err != nil {
+				return err
+			}
+			if !liveOn {
+				log.Printf("agent stream: %s live on (every 2s)", id.AgentID)
+				liveOn = true
+			}
+			return nil
+		}
+		if liveOn {
+			if err := stream.Send(&agentv1.ServerMessage{Msg: &agentv1.ServerMessage_SetLive{
+				SetLive: &agentv1.SetLive{}, // interval 0 = stop
+			}}); err != nil {
+				return err
+			}
+			log.Printf("agent stream: %s live off", id.AgentID)
+			liveOn = false
+		}
+		return nil
+	}
+
+	// Right after register: a watcher may already be open (agent reconnect).
+	if err := sendLive(); err != nil {
+		log.Printf("agent stream: %s ended while sending SetLive: %v", id.AgentID, err)
+		return err
+	}
 
 	// Receive blocks, so it runs in its own goroutine and the loop below can
 	// wait for a message and the hub's signal at the same time. When Connect
@@ -109,12 +155,31 @@ func (s *agentService) Connect(ctx context.Context, stream *connect.BidiStream[a
 	// catches the rest (a revoke straight in SQL, another core instance).
 	recheck := time.NewTicker(agentRecheckEvery)
 	defer recheck.Stop()
+	liveRenew := time.NewTicker(liveRenewEvery)
+	defer liveRenew.Stop()
+
+	var lastLiveBadLog time.Time
 
 	for {
 		var msg *agentv1.AgentMessage
 		select {
 		case <-closed:
 			return streamRevoked(id)
+		case <-liveChanged:
+			if err := sendLive(); err != nil {
+				log.Printf("agent stream: %s ended while sending SetLive: %v", id.AgentID, err)
+				return err
+			}
+			continue
+		case <-liveRenew.C:
+			if !liveOn {
+				continue
+			}
+			if err := sendLive(); err != nil {
+				log.Printf("agent stream: %s ended while renewing SetLive: %v", id.AgentID, err)
+				return err
+			}
+			continue
 		case <-recheck.C:
 			_, err := authAgentKey(ctx, q, key)
 			if errors.Is(err, errAgentUnauthorized) {
@@ -156,6 +221,11 @@ func (s *agentService) Connect(ctx context.Context, stream *connect.BidiStream[a
 					log.Printf("agent stream: %s version: %v", id.AgentID, err)
 				}
 			}
+			// After Hello (and if the agent never sends Hello, register already did).
+			if err := sendLive(); err != nil {
+				log.Printf("agent stream: %s ended while sending SetLive: %v", id.AgentID, err)
+				return err
+			}
 		case *agentv1.AgentMessage_Batch:
 			ack, err := storeBatch(ctx, q, id, m.Batch)
 			if err != nil {
@@ -171,11 +241,25 @@ func (s *agentService) Connect(ctx context.Context, stream *connect.BidiStream[a
 			// Fan out to open browser watches (live=false = stored 15 s batch).
 			// Rejected batches were not stored — don't show them either.
 			if !ack.GetRejected() {
-				metricWatchers.publish(id.ResourceID.String(), watchEvent{
+				metricWatchers.publish(rid, watchEvent{
 					samples: toWatchSamples(m.Batch.GetSamples()),
 					live:    false,
 				})
 			}
+		case *agentv1.AgentMessage_LiveSample:
+			// 2 s samples for watching browsers only: never ack, never store.
+			samples := protoSamplesToMetric(m.LiveSample.GetSamples())
+			if err := validateSamples(samples); err != nil {
+				if time.Since(lastLiveBadLog) >= time.Minute {
+					log.Printf("agent stream: %s live sample rejected: %v", id.AgentID, err)
+					lastLiveBadLog = time.Now()
+				}
+				continue
+			}
+			metricWatchers.publish(rid, watchEvent{
+				samples: toWatchSamples(m.LiveSample.GetSamples()),
+				live:    true,
+			})
 		case *agentv1.AgentMessage_Inventory:
 			// Agent-owned fields only (see agentInventory.fields). No ack: a lost update is
 			// simply sent again with the next one.
@@ -189,6 +273,25 @@ func (s *agentService) Connect(ctx context.Context, stream *connect.BidiStream[a
 			// An unknown kind (a newer agent): ignored, as the contract promises.
 		}
 	}
+}
+
+// protoSamplesToMetric copies wire samples into the shape validateSamples expects.
+func protoSamplesToMetric(samples []*agentv1.Sample) []metricSample {
+	out := make([]metricSample, 0, len(samples))
+	for _, s := range samples {
+		if s == nil {
+			continue
+		}
+		values := make([]metricValue, 0, len(s.GetValues()))
+		for _, v := range s.GetValues() {
+			if v == nil {
+				continue
+			}
+			values = append(values, metricValue{Name: v.GetName(), Device: v.GetDevice(), Value: v.GetValue()})
+		}
+		out = append(out, metricSample{Time: time.UnixMilli(s.GetTimeMs()), Values: values})
+	}
+	return out
 }
 
 // streamAuth checks the stream's key: Unauthenticated for a bad, revoked or

@@ -51,6 +51,24 @@ const watchBuffer = 64
 var watchHeartbeatEvery = 20 * time.Second
 var watchSessionRecheckEvery = 60 * time.Second
 
+func countLive(set map[*watcher]struct{}) int {
+	n := 0
+	for w := range set {
+		if w.live {
+			n++
+		}
+	}
+	return n
+}
+
+// pokeIfLiveEdge rings the agent doorbell only on 0→1 or 1→0 live watchers.
+// Must be called after releasing h.mu (never poke while holding the metric lock).
+func pokeIfLiveEdge(resourceID string, before, after int) {
+	if (before == 0 && after == 1) || (before == 1 && after == 0) {
+		agentStreams.pokeLive(resourceID)
+	}
+}
+
 // subscribe registers a watcher for resourceID.
 // events gets every published event (buffer watchBuffer).
 // dropped is closed if the watcher fell behind (its events are then discarded).
@@ -68,22 +86,29 @@ func (h *metricHub) subscribe(resourceID string, live bool) (events <-chan watch
 		set = make(map[*watcher]struct{})
 		h.watchers[resourceID] = set
 	}
+	before := countLive(set)
 	set[w] = struct{}{}
+	after := countLive(set)
 	h.mu.Unlock()
+	pokeIfLiveEdge(resourceID, before, after)
 
 	var once sync.Once
 	cancel = func() {
 		once.Do(func() {
 			h.mu.Lock()
-			defer h.mu.Unlock()
 			set := h.watchers[resourceID]
 			if _, ok := set[w]; !ok {
+				h.mu.Unlock()
 				return // already dropped or cancelled
 			}
+			before := countLive(set)
 			delete(set, w)
 			if len(set) == 0 {
 				delete(h.watchers, resourceID)
 			}
+			after := countLive(set)
+			h.mu.Unlock()
+			pokeIfLiveEdge(resourceID, before, after)
 		})
 	}
 	return w.events, w.dropped, cancel
@@ -94,13 +119,13 @@ func (h *metricHub) subscribe(resourceID string, live bool) (events <-chan watch
 // so a stalled browser cannot slow ingest or the agent stream.
 func (h *metricHub) publish(resourceID string, ev watchEvent) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
-
 	set := h.watchers[resourceID]
 	if len(set) == 0 {
+		h.mu.Unlock()
 		return
 	}
 
+	before := countLive(set)
 	var slow []*watcher
 	for w := range set {
 		select {
@@ -116,6 +141,9 @@ func (h *metricHub) publish(resourceID string, ev watchEvent) {
 	if len(set) == 0 {
 		delete(h.watchers, resourceID)
 	}
+	after := countLive(set)
+	h.mu.Unlock()
+	pokeIfLiveEdge(resourceID, before, after)
 }
 
 // liveWanted is true when at least one open watch asked for live sampling.
@@ -123,12 +151,7 @@ func (h *metricHub) publish(resourceID string, ev watchEvent) {
 func (h *metricHub) liveWanted(resourceID string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for w := range h.watchers[resourceID] {
-		if w.live {
-			return true
-		}
-	}
-	return false
+	return countLive(h.watchers[resourceID]) > 0
 }
 
 // toWatchSamples maps agent samples onto the browser wire types.

@@ -140,7 +140,7 @@ func (h *metricHub) liveWanted(resourceID string) bool          // ≥1 live wat
 - Router: inside the `requireAuth` group, `pr.Handle(watchPath+"*", watchHandler)`, so chi's CORS, Logger and Recoverer apply and the cookie is checked before the stream opens.
 - CORS: `Access-Control-Allow-Headers: Content-Type, Connect-Protocol-Version, Connect-Timeout-Ms`.
 
-- [ ] **Step 1: Write the failing tests** (`zz_ls4_watch_test.go`, package `api`, httptest server with HTTP/1.1 like a browser, real DB, a `T4-ls4-…` site, a resource, an agent, and a user + session made through the existing sqlc queries. Client: `metricsv1connect.NewMetricsServiceClient(http.DefaultClient, url)`, Connect protocol, `Cookie: nexus_session=<raw>`):
+- [x] **Step 1: Write the failing tests** (`zz_ls4_watch_test.go`, package `api`, httptest server with HTTP/1.1 like a browser, real DB, a `T4-ls4-…` site, a resource, an agent, and a user + session made through the existing sqlc queries. Client: `metricsv1connect.NewMetricsServiceClient(http.DefaultClient, url)`, Connect protocol, `Cookie: nexus_session=<raw>`):
   - `TestWatchNeedsLogin`: no cookie → the stream fails with `Unauthenticated`, or HTTP 401 surfaced as `Unauthenticated`/`Unknown`; assert it is not OK and no message arrives.
   - `TestWatchFirstMessageIsHeartbeat`: logged in → the first message has 0 samples within 1 s.
   - `TestWatchGetsStoredBatch`: open a watch, then send a batch over an agent stream (reuse the Step 3 test helpers) → the watcher gets `live=false` with the same `time_ms` and values. A rejected batch (invalid metric name) is not delivered.
@@ -148,12 +148,12 @@ func (h *metricHub) liveWanted(resourceID string) bool          // ≥1 live wat
   - `TestWatchSessionRevoked`: `watchSessionRecheckEvery = 200ms`; delete the session row → the stream ends with `Unauthenticated` within 1 s.
   - `TestHubSlowWatcherDropped` (unit, no DB): subscribe, publish `watchBuffer+1` events without reading → `dropped` is closed, and `publish` returned each time in under 1 ms. A second, reading watcher got all of them.
   - `TestHubCancelTwice`: `cancel(); cancel()` → no panic, and `liveWanted` is false.
-- [ ] **Step 2:** Run with `go test -race -overlay <scratchpad>/ls4/overlay.json ./internal/api -run 'TestWatch|TestHub'` → FAIL (undefined: `metricWatchers` / no route).
-- [ ] **Step 3:** Implement the files above.
-- [ ] **Step 4:**
+- [x] **Step 2:** Run with `go test -race -overlay <scratchpad>/ls4/overlay.json ./internal/api -run 'TestWatch|TestHub'` → FAIL (undefined: `metricWatchers` / no route).
+- [x] **Step 3:** Implement the files above.
+- [x] **Step 4:**
   - Tests PASS with `-race`, and the Step 3 scratch tests `TestLS3GRPCStillWorks` / `TestLS3HelloUpdatesVersion` still pass (rewrite them if the scratchpad was cleared).
   - `go vet` clean. 0 `T4-ls4` rows left.
-- [ ] **Step 5:** Commit message: `feat(core): browser watch stream for a resource's metrics`.
+- [x] **Step 5:** Commit message: `feat(core): browser watch stream for a resource's metrics`. _(done 2026-12-14)_
 
 ---
 
@@ -183,7 +183,7 @@ func (h *metricHub) liveWanted(resourceID string) bool          // ≥1 live wat
   - `AgentMessage_LiveSample` → `validateSamples` on the converted samples. Invalid → log at most once a minute per stream and drop it. Valid → `metricWatchers.publish(rid, watchEvent{toWatchSamples(...), live: true})`. **No** `ingestSamples`, no ack.
   - Log lines: `agent stream: <agent> live on (every 2s)` and `… live off`, logged on change only.
 
-- [ ] **Step 1: Write the failing tests** (`zz_ls4_live_test.go`; an agent stream as in the Step 3 tests, plus watch streams from Task 2):
+- [x] **Step 1: Write the failing tests** (`zz_ls4_live_test.go`; an agent stream as in the Step 3 tests, plus watch streams from Task 2):
   - `TestLiveStartsWithFirstWatcher`: agent connected, no watcher → no `SetLive` within 300 ms. Open a `live:true` watch → the agent receives `SetLive{2, 60}` within 1 s.
   - `TestLiveStopsWhenLastWatcherLeaves`: cancel the watch's context, with no goodbye → the agent receives `SetLive{0}` within 1 s.
   - `TestLiveCountsWatchers`:
@@ -195,10 +195,10 @@ func (h *metricHub) liveWanted(resourceID string) bool          // ≥1 live wat
     - The agent sends `LiveSample` (2 samples) → the watcher gets `live=true` with the same values.
     - `SELECT count(*) FROM metric_points WHERE resource_id=$1` is unchanged, and no `Ack` arrives at the agent within 300 ms.
     - An invalid `LiveSample` (bad name) → nothing is published, and the stream stays open (a following valid batch is still acked).
-- [ ] **Step 2:** Run → FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** All `TestWatch|TestHub|TestLive` and the Step 3 tests PASS with `-race`; 0 rows left.
-- [ ] **Step 5:** Commit message: `feat(core): ask the agent for 2 s live samples while someone watches`.
+- [x] **Step 2:** Run → FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** All `TestWatch|TestHub|TestLive` and the Step 3 tests PASS with `-race`; 0 rows left.
+- [x] **Step 5:** Commit message: `feat(core): ask the agent for 2 s live samples while someone watches`. _(done 2026-12-14)_
 
 ---
 
