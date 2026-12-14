@@ -35,6 +35,18 @@ func SampleToProto(s Sample) *agentv1.Sample {
 	return &agentv1.Sample{TimeMs: s.Time.UnixMilli(), Values: values}
 }
 
+// LiveToProto wraps samples as a LiveSample message for the core (Task 4).
+// No seq, never acked, never buffered — values still go through toUTF8.
+func LiveToProto(samples []Sample) *agentv1.AgentMessage {
+	ps := make([]*agentv1.Sample, len(samples))
+	for i, s := range samples {
+		ps[i] = SampleToProto(s)
+	}
+	return &agentv1.AgentMessage{Msg: &agentv1.AgentMessage_LiveSample{
+		LiveSample: &agentv1.LiveSample{Samples: ps},
+	}}
+}
+
 func InventoryToProto(v Inventory) *agentv1.Inventory {
 	disks := make([]*agentv1.Disk, len(v.Disks))
 	for i, d := range v.Disks {

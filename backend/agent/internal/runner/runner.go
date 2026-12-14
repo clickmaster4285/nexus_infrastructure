@@ -1,9 +1,11 @@
-// Package runner is the agent's collect/send loop. Two goroutines:
+// Package runner is the agent's collect/send loop. Three goroutines:
 //
 //   - the sampler takes a sample every interval and writes it to the disk
 //     buffer, in every state (connected, backing off, unauthorized);
 //   - the sender keeps one gRPC stream to the core and drains the buffer:
-//     batch → wait for its Ack → commit → next batch at once.
+//     batch → wait for its Ack → commit → next batch at once;
+//   - the live sampler (Task 4) runs only while the core sends SetLive,
+//     and never touches the disk buffer.
 //
 // A batch leaves the buffer only after its Ack (resends are harmless: the
 // core skips duplicates). Batches go in buffer order, one in flight.
@@ -80,18 +82,23 @@ type sampler interface {
 // for transient or auth failures; it keeps retrying.
 func Run(ctx context.Context, cfg config.Config, c *client.Client, col *collect.Collector, version string) error {
 	inv := func(ctx context.Context) wire.Inventory { return collect.Inventory(ctx, version) }
-	return newAgent(cfg, c, col, inv, version).run(ctx)
+	// Separate collector for live sampling so 15 s stored rates never shift.
+	return newAgent(cfg, c, col, collect.NewCollector(), inv, version).run(ctx)
 }
 
 type agent struct {
 	c        *client.Client
 	col      sampler
+	liveCol  sampler // own counters for 2 s live samples (Task 4)
 	inv      func(context.Context) wire.Inventory
 	version  string
 	interval time.Duration
 
 	q    atomic.Pointer[buffer.Buffer] // nil while the disk buffer is unavailable
 	wake chan struct{}                 // sampler → sender: "something new to send"
+
+	liveCtl chan *agentv1.SetLive // cap 1, newest wins; session → liveSampler
+	liveOut chan wire.Sample      // cap 4; liveSampler → session (drop newest if full)
 
 	mu         sync.Mutex
 	unbuffered []wire.Sample // samples the disk buffer refused, oldest first
@@ -103,7 +110,7 @@ type agent struct {
 	invSent time.Time
 }
 
-func newAgent(cfg config.Config, c *client.Client, col sampler, inv func(context.Context) wire.Inventory, version string) *agent {
+func newAgent(cfg config.Config, c *client.Client, col, liveCol sampler, inv func(context.Context) wire.Inventory, version string) *agent {
 	interval := time.Duration(cfg.IntervalSeconds) * time.Second
 	if interval <= 0 {
 		interval = defaultIntervalS * time.Second
@@ -111,7 +118,12 @@ func newAgent(cfg config.Config, c *client.Client, col sampler, inv func(context
 	if intervalOverride > 0 {
 		interval = intervalOverride
 	}
-	return &agent{c: c, col: col, inv: inv, version: version, interval: interval, wake: make(chan struct{}, 1)}
+	return &agent{
+		c: c, col: col, liveCol: liveCol, inv: inv, version: version, interval: interval,
+		wake:    make(chan struct{}, 1),
+		liveCtl: make(chan *agentv1.SetLive, 1),
+		liveOut: make(chan wire.Sample, 4),
+	}
 }
 
 func (a *agent) run(ctx context.Context) error {
@@ -122,10 +134,14 @@ func (a *agent) run(ctx context.Context) error {
 		a.q.Store(q)
 	}
 	var wg sync.WaitGroup
-	wg.Add(1)
+	wg.Add(2)
 	go func() {
 		defer wg.Done()
 		a.sender(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		a.liveSampler(ctx)
 	}()
 	a.sampler(ctx)
 	wg.Wait()
@@ -366,9 +382,13 @@ func batchMsg(seq uint64, samples []wire.Sample) *agentv1.AgentMessage {
 // session is one stream: Hello, Inventory, then batches back to back until
 // the buffer is empty, then wait for new samples. It returns when the stream
 // ends; whatever wasn't acked stays buffered for the next session.
+// SetLive from the core is routed to the live sampler; LiveSamples are sent
+// from liveOut while idle or waiting for an ack (never buffered).
 func (a *agent) session(ctx context.Context, backoff *time.Duration) error {
 	st := a.c.Open(ctx)
 	defer st.Close()
+	// Stream drop / return → stop live sampling (TTL safety net also applies).
+	defer a.offerLive(&agentv1.SetLive{})
 
 	msgs := make(chan *agentv1.ServerMessage)
 	recvErr := make(chan error, 1)
@@ -380,6 +400,14 @@ func (a *agent) session(ctx context.Context, backoff *time.Duration) error {
 			if err != nil {
 				recvErr <- err
 				return
+			}
+			// SetLive must not sit on msgs (waitAck would swallow it).
+			if sl := m.GetSetLive(); sl != nil {
+				a.offerLive(&agentv1.SetLive{
+					IntervalSeconds: sl.GetIntervalSeconds(),
+					TtlSeconds:      sl.GetTtlSeconds(),
+				})
+				continue
 			}
 			select {
 			case msgs <- m:
@@ -412,6 +440,9 @@ func (a *agent) session(ctx context.Context, backoff *time.Duration) error {
 			return err
 		}
 	}
+	sendLive := func(s wire.Sample) error {
+		return st.Send(wire.LiveToProto([]wire.Sample{s}))
+	}
 
 	hello := &agentv1.AgentMessage{Msg: &agentv1.AgentMessage_Hello{Hello: &agentv1.Hello{Version: a.version}}}
 	if err := st.Send(hello); err != nil {
@@ -432,7 +463,11 @@ func (a *agent) session(ctx context.Context, backoff *time.Duration) error {
 				return politeClose()
 			case err := <-recvErr:
 				return err
-			case <-msgs: // nothing is expected while idle
+			case <-msgs: // nothing expected while idle (SetLive already diverted)
+			case s := <-a.liveOut:
+				if err := sendLive(s); err != nil {
+					return sendErr(err)
+				}
 			case <-a.wake:
 			case <-invCheck.C:
 				if err := a.sendInventory(ctx, st, false); err != nil {
@@ -445,7 +480,7 @@ func (a *agent) session(ctx context.Context, backoff *time.Duration) error {
 		if err := st.Send(msg); err != nil {
 			return sendErr(err)
 		}
-		ack, err := waitAck(ctx, seq, msgs, recvErr)
+		ack, err := a.waitAck(ctx, st, seq, msgs, recvErr)
 		if err != nil {
 			if ctx.Err() != nil {
 				// Not committed: the batch is resent after the restart, and
@@ -465,9 +500,10 @@ func (a *agent) session(ctx context.Context, backoff *time.Duration) error {
 	}
 }
 
-// waitAck waits for the Ack of seq. No ack within ackTimeout ends the stream
-// (the deferred Close unblocks the receiver); the batch is resent later.
-func waitAck(ctx context.Context, seq uint64, msgs <-chan *agentv1.ServerMessage, recvErr <-chan error) (*agentv1.Ack, error) {
+// waitAck waits for the Ack of seq. Live samples are still forwarded while
+// waiting so a slow ack cannot block 2 s updates. No ack within ackTimeout
+// ends the stream (the deferred Close unblocks the receiver); the batch is resent later.
+func (a *agent) waitAck(ctx context.Context, st *client.Stream, seq uint64, msgs <-chan *agentv1.ServerMessage, recvErr <-chan error) (*agentv1.Ack, error) {
 	t := time.NewTimer(ackTimeout)
 	defer t.Stop()
 	for {
@@ -478,6 +514,10 @@ func waitAck(ctx context.Context, seq uint64, msgs <-chan *agentv1.ServerMessage
 			return nil, err
 		case <-t.C:
 			return nil, fmt.Errorf("%w for batch %d within %s", errAckTimeout, seq, ackTimeout)
+		case s := <-a.liveOut:
+			if err := st.Send(wire.LiveToProto([]wire.Sample{s})); err != nil {
+				return nil, err
+			}
 		case m := <-msgs:
 			if ack := m.GetAck(); ack != nil && ack.GetSeq() == seq {
 				return ack, nil

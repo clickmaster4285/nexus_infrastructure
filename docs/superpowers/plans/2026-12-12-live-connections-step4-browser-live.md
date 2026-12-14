@@ -225,18 +225,17 @@ func (h *metricHub) liveWanted(resourceID string) bool          // ≥1 live wat
   - When the session ends for any reason, `liveCtl <- SetLive{0}` (non-blocking, replacing any pending value). This is the "stream drops → stops" rule.
 - Vars for tests: `liveTTLOverride time.Duration`. The 2 s interval comes from the message, so tests can send `interval_seconds: 1`.
 
-- [ ] **Step 1: Write the failing tests** (`zz_ls4_live_test.go` in `runner`; fake core as in Step 3 `zz_ls3_p3_test.go`, which can now send `SetLive`):
+- [x] **Step 1: Write the failing tests** (`zz_ls4_runner_live_test.go` in `.remember/ls4/`, overlay into `runner`; fake core sends `SetLive`):
   - `TestLiveOnSendsLiveSamples`: the fake core sends `SetLive{1, 60}` → ≥ 2 `LiveSample` within 2.5 s. The disk buffer's pending count doesn't grow from live samples, and no `Batch` carries more samples than the 15 s sampler produced.
   - `TestLiveOffStops`: `SetLive{0}` → no `LiveSample` after 1.2 s.
   - `TestLiveTTLStops`: `SetLive{1, 2}` and no renewal → samples stop within 3.2 s; journal line `live sampling off`.
   - `TestLiveStopsWhenStreamDrops`: the fake core closes the stream → no `LiveSample` on the next stream until a new `SetLive`.
   - `TestLiveDoesNotShiftStored`: with live on, the stored sampler's `cpu.usage_pct` comes from its own collector (fake samplers record their calls: the stored sampler is called only on its 15 s ticks).
   - `TestSetLiveDuringAckWait`: the core holds the ack for 1 s and sends `SetLive` meanwhile → live starts, and the ack is still matched.
-  - The Step 3 runner tests (`zz_ls3_p3_test.go`) still PASS.
-- [ ] **Step 2:** Run → FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** All PASS with `-race`, 3 runs in a row. Build 0.3.0: `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags "-X main.version=0.3.0" -o <scratchpad>/ls4/nexus-agent ./cmd/nexus-agent` → `version` prints `0.3.0`.
-- [ ] **Step 5:** Commit message: `feat(agent): 2 s live sampling on request, never buffered (0.3.0)`.
+- [x] **Step 2:** Run → FAIL (before implement).
+- [x] **Step 3:** Implement (`wire.LiveToProto`, `runner/live.go`, session / `waitAck` wiring).
+- [x] **Step 4:** All PASS with `-race`, 3 runs in a row (2026-12-14). Build 0.3.0 → `version` prints `0.3.0` (binary under `.remember/ls4/nexus-agent`).
+- [x] **Step 5:** Commit message: `feat(agent): 2 s live sampling on request, never buffered (0.3.0)`. _(ready — commit when asked)_
 
 ---
 
