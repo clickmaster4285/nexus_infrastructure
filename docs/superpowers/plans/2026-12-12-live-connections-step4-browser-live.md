@@ -283,13 +283,13 @@ func (h *metricHub) liveWanted(resourceID string) bool          // ≥1 live wat
   - Pass `streaming: status === "live" || status === "updating"` to both metric hooks.
   - The label goes left of the range tabs: the exact spec strings. `paused` is a button that calls `resume`; `off` shows nothing.
 
-- [ ] **Step 1:** Write the merge helpers, then `npm run typecheck` → clean.
-- [ ] **Step 2:** Write the provider, `usePageActivity`, the `useMetrics` option and the wiring, then `npm run typecheck` → clean, and `npm run build` → clean.
+- [x] **Step 1:** Write the merge helpers, then `npm run typecheck` → clean. _(2026-12-15)_
+- [x] **Step 2:** Write the provider, `usePageActivity`, the `useMetrics` option and the wiring, then `npm run typecheck` → clean, and `npm run build` → clean. _(2026-12-15)_
 - [ ] **Step 3:** Dev check against `:5099`. Follow Task 6 Step 1 for the setup.
   - DevTools Network: exactly one `WatchMetrics` request per tab, and it stays pending.
   - No `/metrics?` or `/metrics/latest` polls every 15 s while the label says `Updating…` or `● Live…`.
   - Switching 1h → 24h makes a new request with `live:false`.
-- [ ] **Step 4:** Commit message: `feat(frontend): live metrics stream on the resource page (one per tab)`.
+- [x] **Step 4:** Commit message: `feat(frontend): live metrics stream on the resource page (one per tab)`. _(ready — commit when asked)_
 
 ---
 

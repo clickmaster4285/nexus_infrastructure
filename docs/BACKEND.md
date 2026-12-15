@@ -237,7 +237,7 @@ Do **not** install everything up front.
 | 11. **Step 2a** | `sites` schema + seed + `/api/sites` CRUD | API ✅ · page ✅ · form ✅ · soft delete ✅ |
 | 11b. **Step 2b** | Resources schema + API (`site_id` FK) | schema ✅ · seed ✅ · `GET /api/resources[/:id]` ✅ · `POST/PATCH/DELETE /api/resources` ✅ |
 | 12. **Step 3** | All Servers / Network Devices / resource detail from API | ✅ |
-| 13. **Phase 3a** | TimescaleDB metrics + agent API + `backend/agent` (**gopsutil v4**, **yaml.v3**) | A–G ✅ · live connections 1–3 ✅ · Step 4 Tasks 1–4 ✅ (agent 0.3.0 live sampler; frontend next) — [PHASE3.md](PHASE3.md) |
+| 13. **Phase 3a** | TimescaleDB metrics + agent API + `backend/agent` (**gopsutil v4**, **yaml.v3**) | A–G ✅ · live connections 1–3 ✅ · Step 4 Tasks 1–5 ✅ (agent 0.3.0 + frontend live stream; Task 6 VM checks next) — [PHASE3.md](PHASE3.md) |
 
 ---
 

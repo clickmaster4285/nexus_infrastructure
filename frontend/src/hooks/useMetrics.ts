@@ -11,7 +11,12 @@ export const metricKeys = {
   latest: (resourceId: string) => [...metricKeys.all, "latest", resourceId] as const,
 };
 
-export function useResourceMetrics(resourceId: string, range: MetricRange, options: { enabled?: boolean } = {}) {
+export function useResourceMetrics(
+  resourceId: string,
+  range: MetricRange,
+  options: { enabled?: boolean; streaming?: boolean } = {},
+) {
+  const streaming = options.streaming ?? false;
   return useQuery({
     queryKey: metricKeys.range(resourceId, range),
     queryFn: () => {
@@ -23,16 +28,21 @@ export function useResourceMetrics(resourceId: string, range: MetricRange, optio
       });
     },
     enabled: Boolean(resourceId) && (options.enabled ?? true),
-    refetchInterval: range === "1h" ? 15_000 : false,
+    // Stream fills the cache; poll only as fallback when the stream is not healthy.
+    refetchInterval: streaming ? false : range === "1h" ? 15_000 : false,
     placeholderData: keepPreviousData,
   });
 }
 
-export function useLatestMetrics(resourceId: string, options: { enabled?: boolean } = {}) {
+export function useLatestMetrics(
+  resourceId: string,
+  options: { enabled?: boolean; streaming?: boolean } = {},
+) {
+  const streaming = options.streaming ?? false;
   return useQuery({
     queryKey: metricKeys.latest(resourceId),
     queryFn: () => getLatestMetrics(resourceId),
     enabled: Boolean(resourceId) && (options.enabled ?? true),
-    refetchInterval: 15_000,
+    refetchInterval: streaming ? false : 15_000,
   });
 }

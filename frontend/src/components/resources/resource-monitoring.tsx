@@ -5,6 +5,7 @@ import { Activity } from "lucide-react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 import { Panel } from "@/components/shared/panel";
+import { useLiveMetrics, type LiveStatus } from "@/components/providers/live-metrics-provider";
 import { useLatestMetrics, useResourceMetrics } from "@/hooks/useMetrics";
 import { getApiErrorMessage } from "@/lib/api";
 import type { LatestMetric, MetricSeries } from "@/lib/agents-api";
@@ -19,6 +20,40 @@ import {
   toChartRows,
   type MetricRange,
 } from "@/utils/metricStats";
+
+function UpdateRateLabel({
+  status,
+  onResume,
+}: {
+  status: LiveStatus;
+  onResume: () => void;
+}) {
+  if (status === "off") return null;
+  if (status === "paused") {
+    return (
+      <button
+        type="button"
+        onClick={onResume}
+        className="text-[0.75rem] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+      >
+        Live paused – click to resume
+      </button>
+    );
+  }
+  if (status === "live") {
+    return (
+      <span className="text-[0.75rem] text-muted-foreground" role="status">
+        ● Live · every 2 s
+      </span>
+    );
+  }
+  // updating | reconnecting — show the 15 s wording (stream or poll fallback)
+  return (
+    <span className="text-[0.75rem] text-muted-foreground" role="status">
+      Updating every 15 s
+    </span>
+  );
+}
 
 const COLORS = [
   "oklch(0.6011 0.1918 257.94)",
@@ -125,8 +160,14 @@ function latestStats(latest: LatestMetric[] | undefined) {
 export function ResourceMonitoring({ resource }: { resource: Resource }) {
   const isAgent = resource.source === "agent";
   const [range, setRange] = useState<MetricRange>("1h");
-  const metrics = useResourceMetrics(resource.id, range, { enabled: isAgent });
-  const latest = useLatestMetrics(resource.id, { enabled: isAgent });
+  // Provider also respects visibility / 10 min idle; live sampling only on 1h.
+  const { status: liveStatus, resume } = useLiveMetrics(resource.id, {
+    enabled: isAgent,
+    live: range === "1h",
+  });
+  const streaming = liveStatus === "live" || liveStatus === "updating";
+  const metrics = useResourceMetrics(resource.id, range, { enabled: isAgent, streaming });
+  const latest = useLatestMetrics(resource.id, { enabled: isAgent, streaming });
 
   // While placeholder data is shown the series belongs to the previously selected range.
   const [dataRange, setDataRange] = useState<MetricRange>(range);
@@ -153,18 +194,21 @@ export function ResourceMonitoring({ resource }: { resource: Resource }) {
     );
   }
 
-  const tabs = (
-    <div role="tablist" aria-label="Time range" className="flex gap-1">
-      {(Object.keys(METRIC_RANGES) as MetricRange[]).map((value) => (
-        <button
-          key={value}
-          type="button"
-          role="tab"
-          aria-selected={range === value}
-          onClick={() => setRange(value)}
-          className={`rounded-md px-2.5 py-1.5 text-[0.75rem] font-medium transition-colors ${range === value ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground"}`}
-        >{value}</button>
-      ))}
+  const headerAction = (
+    <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+      <UpdateRateLabel status={liveStatus} onResume={resume} />
+      <div role="tablist" aria-label="Time range" className="flex gap-1">
+        {(Object.keys(METRIC_RANGES) as MetricRange[]).map((value) => (
+          <button
+            key={value}
+            type="button"
+            role="tab"
+            aria-selected={range === value}
+            onClick={() => setRange(value)}
+            className={`rounded-md px-2.5 py-1.5 text-[0.75rem] font-medium transition-colors ${range === value ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground"}`}
+          >{value}</button>
+        ))}
+      </div>
     </div>
   );
 
@@ -173,7 +217,7 @@ export function ResourceMonitoring({ resource }: { resource: Resource }) {
 
   return (
     <section aria-label="Monitoring" className="flex min-w-0 flex-col gap-3">
-      <Panel title="Monitoring" className="min-w-0 p-4" showOptions={false} action={tabs}>
+      <Panel title="Monitoring" className="min-w-0 p-4" showOptions={false} action={headerAction}>
         <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
           <StatTile label="CPU" value={pct(stats.cpu)} />
           <StatTile label="Memory" value={pct(stats.mem)} />
