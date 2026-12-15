@@ -110,7 +110,7 @@ From [PLAN.md](../PLAN.md): **chi · sqlc · goose · PostgreSQL/TimescaleDB · 
 | **chi** (`go-chi/chi`) | First real HTTP routes | Lightweight router on stdlib `net/http`. Like Express `Router`, thinner than Nest. |
 | **pgx** | First DB connection | Postgres driver used with sqlc. |
 | **godotenv** (optional) | When `.env` loading is needed | Load env files in local dev. |
-| **connect** (`connectrpc.com/connect`) + **protobuf** (`google.golang.org/protobuf`) | Agent ↔ API gRPC (live connections Step 3, 2026-12-10) | One library serves real gRPC to the agent (and Connect to the browser in Step 4) on the normal `net/http` server. Used by `backend/core` and `backend/agent`. |
+| **connect** (`connectrpc.com/connect`) + **protobuf** (`google.golang.org/protobuf`) | Agent ↔ API gRPC (Step 3) + browser WatchMetrics (Step 4, 2026-12-15) | One library serves real gRPC to the agent and Connect server-streaming to the browser on the normal `net/http` server. Used by `backend/core` and `backend/agent`. |
 
 We are **not** using Gin, Echo, or GORM for the core (unless the plan changes).
 
@@ -237,7 +237,7 @@ Do **not** install everything up front.
 | 11. **Step 2a** | `sites` schema + seed + `/api/sites` CRUD | API ✅ · page ✅ · form ✅ · soft delete ✅ |
 | 11b. **Step 2b** | Resources schema + API (`site_id` FK) | schema ✅ · seed ✅ · `GET /api/resources[/:id]` ✅ · `POST/PATCH/DELETE /api/resources` ✅ |
 | 12. **Step 3** | All Servers / Network Devices / resource detail from API | ✅ |
-| 13. **Phase 3a** | TimescaleDB metrics + agent API + `backend/agent` (**gopsutil v4**, **yaml.v3**) | A–G ✅ · live connections 1–3 ✅ · Step 4 Tasks 1–5 ✅ (agent 0.3.0 + frontend live stream; Task 6 VM checks next) — [PHASE3.md](PHASE3.md) |
+| 13. **Phase 3a** | TimescaleDB metrics + agent API + `backend/agent` (**gopsutil v4**, **yaml.v3**) | A–G ✅ · live connections 1–4 ✅ (agent 0.3.0 + browser WatchMetrics; VM Done-when 2026-12-15) — [PHASE3.md](PHASE3.md) |
 
 ---
 

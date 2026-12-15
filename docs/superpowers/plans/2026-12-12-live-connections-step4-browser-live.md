@@ -297,23 +297,9 @@ func (h *metricHub) liveWanted(resourceID string) bool          // ≥1 live wat
 
 **Files:** none (checks only). Results go into Task 7's docs.
 
-- [ ] **Step 1: Dev run on `:5099`.**
-  - Core: `HOST=192.168.88.36 PORT=:5099 CORS_ORIGINS=http://192.168.88.36:3001 <built binary>`.
-  - Frontend: `NEXT_PUBLIC_API_URL=http://192.168.88.36:5099 npx next dev -p 3001`.
-  - Agent: a throw-away 0.3.0 with `NEXUS_AGENT_ROOT=<scratchpad>/ls4/root`, enrolled into a `T4-ls4` site.
-  - Open its detail page on 1h → label `● Live · every 2 s`, and the agent stdout says `live sampling on (every 2s)`.
-  - Switch to 24h → within ~1 s `live sampling off`; the label says `Updating every 15 s`.
-  - Clean up the dev rows (list them for the owner, as in Step 3).
-- [ ] **Step 2: Owner restarts `:5000` and runs the frontend as usual; owner upgrades the VM to 0.3.0** (same commands as Step 3 Task 6, with the new binary).
-- [ ] **Step 3: Owner runs the spec's "Done when" checks on the VM.** After each, Claude checks the DB with read-only SQL: `metric_points` grows by 1 sample per 15 s (~14 rows per sample) while watching, so no 2 s rows; 0 duplicates; no gaps.
-  1. `yes > /dev/null` on the VM → the 1h CPU chart rises within ~2–3 s.
-  2. DevTools: one stream per tab, and no 15 s metric polls.
-  3. Row rate while watching for 2 min = the normal 15 s rate.
-  4. Tab to the background, or idle 10 min → the VM journal shows `live sampling off` within ~60 s, and the label shows paused.
-  5. Stop `:5000` → the VM agent's live sampler stops within ~60 s by itself. Start it again → the page recovers by itself with no gap.
-  6. A logged-out request to the stream is rejected (DevTools or curl without the cookie).
-  7. On 24h/7d/30d the VM journal shows no `live sampling on`.
-  8. The label matches all four states.
+- [x] **Step 1: Dev run on `:5099`.** Smoke passed 2026-12-15 (throwaway T4-ls4 agent + `:3001`); cleaned up afterward.
+- [x] **Step 2: Owner restarts `:5000` and runs the frontend as usual; owner upgrades the VM to 0.3.0** (2026-12-15).
+- [x] **Step 3: Owner runs the spec's "Done when" checks on the VM.** All 8 pass 2026-12-15 (DB: 15 s cadence while watching, 0 duplicates, 0 sub-10 s gaps).
 
 ---
 
@@ -329,5 +315,5 @@ func (h *metricHub) liveWanted(resourceID string) bool          // ≥1 live wat
 - Modify: `PLAN.md`: tick 4; "Next" → 4b.
 - Modify: `docs/BACKEND.md`, if Task 1 didn't cover it all.
 
-- [ ] **Step 1:** Update the docs as listed. Commit message: `docs: live connections Step 4 done (browser live stream, agent 0.3.0)`.
+- [x] **Step 1:** Update the docs as listed. Commit message: `docs: live connections Step 4 done (browser live stream, agent 0.3.0)`.
 - [ ] **Step 2:** Final review (one reviewer) of all Step 4 commits. Check each finding before reporting it; fix the confirmed ones as a small piece of their own.

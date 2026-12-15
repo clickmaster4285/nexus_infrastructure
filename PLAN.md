@@ -113,7 +113,7 @@ Ordered plan (auth first, then resources): **[docs/PHASE2.md](docs/PHASE2.md)**.
 - [x] 1 No duplicate metric points (unique index + skip on conflict; 25 h window) — done 2026-12-09
 - [x] 2 Agent disk buffer (24 h / 50 MB, JSON lines) — done 2026-12-10, agent 0.1.2
 - [x] 3 Agent ↔ API on a gRPC stream (Connect) — done 2026-12-12, agent 0.2.1, REST agent routes removed, VM checks pass
-- [ ] 4 Browser live metrics stream (Connect server-streaming); 2 s live-only sampling while watched on the 1h chart, never stored; read-only update-rate label — **in progress 2026-12-15:** Tasks 1–5 ✅ (proto → core → agent 0.3.0 → frontend stream/provider/label; `typecheck` + `build` clean) · **next: Task 6** owner/VM “Done when” checks ([plan](docs/superpowers/plans/2026-12-12-live-connections-step4-browser-live.md))
+- [x] 4 Browser live metrics stream (Connect server-streaming); 2 s live-only sampling while watched on the 1h chart, never stored; read-only update-rate label — done 2026-12-15, agent 0.3.0, VM Done-when pass ([plan](docs/superpowers/plans/2026-12-12-live-connections-step4-browser-live.md))
 - [ ] 4b `cpu.max` per 15 s so short spikes keep their full height in history (+~4 % rows)
 - [ ] 5+ More live streams (agent status, All Servers, alerts), then browser terminal (WebSocket)
 
@@ -140,6 +140,6 @@ OpenTelemetry traces/APM · dependency graph and root-cause analysis · anomaly 
 
 ## Next action
 
-**Next:** live connections Step 4 Task 6 — owner restart `:5000`, upgrade VM agent to 0.3.0, run “Done when” checks (Tasks 1–5 done 2026-12-15); then 4b; [design](docs/superpowers/specs/2026-12-07-live-connections-design.md) · [plan](docs/superpowers/plans/2026-12-12-live-connections-step4-browser-live.md) · [docs/PHASE3.md](docs/PHASE3.md) "Next". Then **Step 3b**: alert rules + evaluator.
+**Next:** live connections **4b** — `cpu.max` per 15 s so short spikes keep their height in history ([design](docs/superpowers/specs/2026-12-07-live-connections-design.md) · [docs/PHASE3.md](docs/PHASE3.md) "Next"). Then **Step 3b**: alert rules + evaluator.
 
 Details: [docs/PHASE3.md](docs/PHASE3.md) · [docs/PHASE2.md](docs/PHASE2.md) · [docs/BACKEND.md](docs/BACKEND.md) · [docs/LOCAL_INFRA.md](docs/LOCAL_INFRA.md).
