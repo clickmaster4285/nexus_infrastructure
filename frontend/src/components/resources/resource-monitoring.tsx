@@ -11,6 +11,7 @@ import { getApiErrorMessage } from "@/lib/api";
 import type { LatestMetric, MetricSeries } from "@/lib/agents-api";
 import type { Resource } from "@/lib/resources-api";
 import { lastSeenLabel } from "@/utils/resourceStats";
+import { useTimings } from "@/hooks/useTimings";
 import {
   CHART_METRICS,
   METRIC_RANGES,
@@ -24,9 +25,13 @@ import {
 function UpdateRateLabel({
   status,
   onResume,
+  liveIntervalSeconds,
+  metricsPollMs,
 }: {
   status: LiveStatus;
   onResume: () => void;
+  liveIntervalSeconds: number;
+  metricsPollMs: number;
 }) {
   if (status === "off") return null;
   if (status === "paused") {
@@ -43,14 +48,15 @@ function UpdateRateLabel({
   if (status === "live") {
     return (
       <span className="text-[0.75rem] text-muted-foreground" role="status">
-        ● Live · every 2 s
+        ● Live · every {liveIntervalSeconds} s
       </span>
     );
   }
-  // updating | reconnecting — show the 15 s wording (stream or poll fallback)
+  // updating | reconnecting — stored / poll fallback wording
+  const pollSec = Math.round(metricsPollMs / 1000);
   return (
     <span className="text-[0.75rem] text-muted-foreground" role="status">
-      Updating every 15 s
+      Updating every {pollSec} s
     </span>
   );
 }
@@ -160,7 +166,8 @@ function latestStats(latest: LatestMetric[] | undefined) {
 export function ResourceMonitoring({ resource }: { resource: Resource }) {
   const isAgent = resource.source === "agent";
   const [range, setRange] = useState<MetricRange>("1h");
-  // Provider also respects visibility / 10 min idle; live sampling only on 1h.
+  const timings = useTimings();
+  // Provider also respects visibility / idle; live sampling only on 1h.
   const { status: liveStatus, resume } = useLiveMetrics(resource.id, {
     enabled: isAgent,
     live: range === "1h",
@@ -196,7 +203,12 @@ export function ResourceMonitoring({ resource }: { resource: Resource }) {
 
   const headerAction = (
     <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
-      <UpdateRateLabel status={liveStatus} onResume={resume} />
+      <UpdateRateLabel
+        status={liveStatus}
+        onResume={resume}
+        liveIntervalSeconds={timings.liveIntervalSeconds}
+        metricsPollMs={timings.metricsPollMs}
+      />
       <div role="tablist" aria-label="Time range" className="flex gap-1">
         {(Object.keys(METRIC_RANGES) as MetricRange[]).map((value) => (
           <button

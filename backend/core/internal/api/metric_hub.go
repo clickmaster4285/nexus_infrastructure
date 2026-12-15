@@ -48,7 +48,7 @@ var metricWatchers = newMetricHub()
 const watchBuffer = 64
 
 // Tunables as vars so scratch tests can shorten them.
-var watchHeartbeatEvery = 20 * time.Second
+// watchHeartbeatEvery: see timings.go (WATCH_HEARTBEAT_SECONDS).
 var watchSessionRecheckEvery = 60 * time.Second
 
 func countLive(set map[*watcher]struct{}) int {

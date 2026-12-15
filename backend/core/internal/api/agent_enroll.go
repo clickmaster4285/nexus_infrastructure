@@ -15,10 +15,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const (
-	agentBodyLimit       = 1 << 20 // 1 MB
-	agentIntervalSeconds = 15
-)
+const agentBodyLimit = 1 << 20 // 1 MB
+// agentIntervalSeconds: see timings.go (AGENT_INTERVAL_SECONDS).
 
 var machineIDPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
 

@@ -60,16 +60,6 @@ func (s *agentService) Enroll(ctx context.Context, req *connect.Request[agentv1.
 // A var so the scratch tests can shorten it.
 var agentRecheckEvery = 60 * time.Second
 
-// Live sampling while a browser watches the 1h chart (never stored).
-const (
-	liveIntervalSeconds = 2
-	liveTTLSeconds      = 60
-)
-
-// liveRenewEvery: how often we re-send SetLive{2,60} while live is on.
-// A var so scratch tests can shorten it.
-var liveRenewEvery = 30 * time.Second
-
 // Connect: one long-lived stream per agent. The agent is identified once,
 // when the stream opens, by "authorization: Bearer <key>" in the request
 // headers; never by anything inside a message. Every message counts as a

@@ -5,6 +5,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -15,6 +16,7 @@ import type { WatchMetricsResponse } from "@/gen/nexus/metrics/v1/metrics_pb";
 import { metricKeys } from "@/hooks/useMetrics";
 import { usePageActivity } from "@/hooks/usePageActivity";
 import type { LatestMetric, MetricsResponse } from "@/lib/agents-api";
+import { useTimings } from "@/hooks/useTimings";
 import { metricsClient } from "@/lib/metrics-stream";
 import {
   METRIC_RANGES,
@@ -78,7 +80,8 @@ function isAbortError(err: unknown): boolean {
  */
 export function LiveMetricsProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
-  const { visible, idle, resume } = usePageActivity();
+  const timings = useTimings();
+  const { visible, idle, resume } = usePageActivity(timings.pageIdleMs);
   const nextId = useRef(0);
   const [active, setActive] = useState<Registration | null>(null);
   const activeRef = useRef<Registration | null>(null);
@@ -152,7 +155,7 @@ export function LiveMetricsProvider({ children }: { children: ReactNode }) {
           let lastMsgAt = Date.now();
           let lastLiveAt = 0;
           const stall = setInterval(() => {
-            if (Date.now() - lastMsgAt > 45_000) {
+            if (Date.now() - lastMsgAt > timings.watchStallMs) {
               attempt.abort();
             }
           }, 5_000);
@@ -162,7 +165,11 @@ export function LiveMetricsProvider({ children }: { children: ReactNode }) {
               { resourceId, live },
               { signal: attempt.signal },
             );
-            setStatus(lastLiveAt > 0 && Date.now() - lastLiveAt < 6_000 ? "live" : "updating");
+            setStatus(
+              lastLiveAt > 0 && Date.now() - lastLiveAt < timings.liveStatusWindowMs
+                ? "live"
+                : "updating",
+            );
 
             for await (const msg of stream) {
               if (cancelled) break;
@@ -173,7 +180,9 @@ export function LiveMetricsProvider({ children }: { children: ReactNode }) {
               }
               mergeMessage(msg);
               setStatus(
-                lastLiveAt > 0 && Date.now() - lastLiveAt < 6_000 ? "live" : "updating",
+                lastLiveAt > 0 && Date.now() - lastLiveAt < timings.liveStatusWindowMs
+                  ? "live"
+                  : "updating",
               );
             }
           } finally {
@@ -222,9 +231,14 @@ export function LiveMetricsProvider({ children }: { children: ReactNode }) {
       cancelled = true;
       attempt.abort();
     };
-  }, [active, idle, visible, queryClient]);
+  }, [active, idle, visible, queryClient, timings.watchStallMs, timings.liveStatusWindowMs]);
 
-  const value: LiveMetricsContextValue = { register, resume };
+  // Stable identity — a new object each render would re-fire useLiveMetrics'
+  // effect (cleanup setActive + register setActive) in an infinite loop.
+  const value = useMemo<LiveMetricsContextValue>(
+    () => ({ register, resume }),
+    [register, resume],
+  );
 
   return (
     <LiveMetricsContext.Provider value={value}>{children}</LiveMetricsContext.Provider>
@@ -243,16 +257,17 @@ export function useLiveMetrics(
   if (!ctx) {
     throw new Error("useLiveMetrics must be used within LiveMetricsProvider");
   }
+  const { register, resume } = ctx;
   const [status, setStatus] = useState<LiveStatus>("off");
 
   useEffect(() => {
-    return ctx.register({
+    return register({
       resourceId,
       enabled: opts.enabled,
       live: opts.live,
       setStatus,
     });
-  }, [ctx, resourceId, opts.enabled, opts.live]);
+  }, [register, resourceId, opts.enabled, opts.live]);
 
-  return { status, resume: ctx.resume };
+  return { status, resume };
 }

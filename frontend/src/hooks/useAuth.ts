@@ -1,6 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { timingsKeys } from "@/config/timings";
 import { getMe, login, logout, register, type LoginInput, type RegisterInput } from "@/lib/auth-api";
 
 export const authKeys = {
@@ -22,6 +23,7 @@ export function useLogin() {
     mutationFn: (input: LoginInput) => login(input),
     onSuccess: (user) => {
       queryClient.setQueryData(authKeys.me, user);
+      void queryClient.invalidateQueries({ queryKey: timingsKeys.all });
     },
   });
 }
@@ -32,6 +34,7 @@ export function useRegister() {
     mutationFn: (input: RegisterInput) => register(input),
     onSuccess: (user) => {
       queryClient.setQueryData(authKeys.me, user);
+      void queryClient.invalidateQueries({ queryKey: timingsKeys.all });
     },
   });
 }
@@ -43,6 +46,7 @@ export function useLogout() {
     onSuccess: () => {
       queryClient.setQueryData(authKeys.me, null);
       queryClient.removeQueries({ queryKey: authKeys.me });
+      queryClient.removeQueries({ queryKey: timingsKeys.all });
     },
   });
 }

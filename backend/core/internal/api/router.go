@@ -47,6 +47,7 @@ func newChiRouter(pool *pgxpool.Pool) http.Handler {
 				"email": user.Email,
 			})
 		})
+		pr.Get("/api/config/timings", handleConfigTimings)
 
 		pr.Route("/api/sites", func(sr chi.Router) {
 			sr.Get("/", handleListSites(pool))

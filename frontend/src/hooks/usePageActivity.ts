@@ -3,10 +3,10 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 /**
- * Tab visibility + idle (default 10 min without pointer/keyboard).
- * Used so live 2 s sampling only runs while someone is actually looking.
+ * Tab visibility + idle (idleMs from API timings / useTimings).
+ * Used so live sampling only runs while someone is actually looking.
  */
-export function usePageActivity(idleMs = 600_000): {
+export function usePageActivity(idleMs: number): {
   visible: boolean;
   idle: boolean;
   resume: () => void;
