@@ -9,9 +9,9 @@ import (
 )
 
 // Live / poll / watch timings. Defaults match the live-connections design.
-// Override via root .env (godotenv loads it in cmd/server). Vars (not consts)
-// so scratch tests can shorten renew/heartbeat. The browser loads the same
-// values from GET /api/config/timings (React Query cache).
+// Call LoadTimings() from main after godotenv so root .env overrides apply.
+// Vars (not consts) so scratch tests can shorten renew/heartbeat. The browser
+// loads the same values from GET /api/config/timings (React Query cache).
 var (
 	// LIVE_INTERVAL_SECONDS — how often the agent samples while watched (SetLive).
 	liveIntervalSeconds uint32 = 2
@@ -30,7 +30,9 @@ var (
 	liveStatusWindowMs = 6_000
 )
 
-func init() {
+// LoadTimings reads timing env vars into the package vars. Must run after
+// godotenv.Load in cmd/server (init would run too early and ignore .env).
+func LoadTimings() {
 	liveIntervalSeconds = envUint32("LIVE_INTERVAL_SECONDS", liveIntervalSeconds)
 	liveTTLSeconds = envUint32("LIVE_TTL_SECONDS", liveTTLSeconds)
 	liveRenewEvery = envSeconds("LIVE_RENEW_EVERY_SECONDS", liveRenewEvery)

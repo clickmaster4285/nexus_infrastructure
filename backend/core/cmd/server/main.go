@@ -16,6 +16,7 @@ func main() {
 	// loads repo-root .env when you run from backend/core or repo root
 	_ = godotenv.Load()
 	_ = godotenv.Load("../../.env")
+	api.LoadTimings() // after .env — not in init()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

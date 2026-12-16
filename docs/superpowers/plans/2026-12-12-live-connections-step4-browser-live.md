@@ -321,7 +321,7 @@ func (h *metricHub) liveWanted(resourceID string) bool          // ≥1 live wat
 **Review findings (fix later — do not lose):**
 
 Important (before 4b):
-1. Root `.env` timing overrides are ignored: `timings.go` reads env in `init()`, but `godotenv` loads later in `main()`. Load timings after godotenv.
+1. ~~Root `.env` timing overrides ignored (`init` before godotenv).~~ ✅ fixed 2026-12-16 — `api.LoadTimings()` after godotenv in `main`.
 2. A transient DB error on the watch session recheck is treated as Unauthenticated; the frontend then stops reconnecting forever. Only real auth failures should be terminal; retry on transient errors.
 
 Minor (can wait / with 4b):

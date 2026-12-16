@@ -1,6 +1,6 @@
 # Backlog — fix later, one at a time
 
-_Last updated: 2026-12-16 (auth login error leak fixed)_
+_Last updated: 2026-12-16 (timings LoadTimings after godotenv)_
 
 How we use this file:
 
@@ -22,13 +22,18 @@ Related lists (don’t duplicate everything — link instead):
 
 - **Found:** 2026-12-15 final review.
 - **What:** Full numbered list lives in the [step4 plan](superpowers/plans/2026-12-12-live-connections-step4-browser-live.md) (Task 7 Step 2).
-  - **Important (before 4b):** (1) root `.env` timing overrides ignored (`init` before godotenv); (2) watch stream dies forever if a DB blip is treated as logout.
+  - **Important (before 4b):** ~~(1) timings `.env` load~~ ✅ fixed 2026-12-16; (2) watch stream dies forever if a DB blip is treated as logout.
   - **Minor:** live fan-out to non-1h tabs, stale Live label, background label, slow Send pin, agent live edges, live time bounds, HTTP/1.1 conn note, reconnect race.
-- **Status:** open — Important first, then Minors one at a time or with 4b.
+- **Status:** open — Important #2 next, then Minors one at a time or with 4b.
 
 ---
 
 ## Done
+
+### Step 4 review #1 — root `.env` timing overrides ignored
+
+- **Fixed:** 2026-12-16 — `api.LoadTimings()` called from `main` after `godotenv` (removed `init()`).
+- **Found:** 2026-12-15 final review.
 
 ### Auth — login shows raw database errors in the UI
 
