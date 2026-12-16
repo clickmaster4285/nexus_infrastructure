@@ -316,4 +316,20 @@ func (h *metricHub) liveWanted(resourceID string) bool          // ≥1 live wat
 - Modify: `docs/BACKEND.md`, if Task 1 didn't cover it all.
 
 - [x] **Step 1:** Update the docs as listed. Commit message: `docs: live connections Step 4 done (browser live stream, agent 0.3.0)`.
-- [ ] **Step 2:** Final review (one reviewer) of all Step 4 commits. Check each finding before reporting it; fix the confirmed ones as a small piece of their own.
+- [x] **Step 2:** Final review (2026-12-15). Core path OK. Findings recorded below — Important ones before 4b; Minors can wait / ride with 4b.
+
+**Review findings (fix later — do not lose):**
+
+Important (before 4b):
+1. Root `.env` timing overrides are ignored: `timings.go` reads env in `init()`, but `godotenv` loads later in `main()`. Load timings after godotenv.
+2. A transient DB error on the watch session recheck is treated as Unauthenticated; the frontend then stops reconnecting forever. Only real auth failures should be terminal; retry on transient errors.
+
+Minor (can wait / with 4b):
+3. Live samples are fan-out to every watcher of the resource, including tabs on 24h/7d/30d (`live=false`) → wrong “Live” label on that tab. Skip live events when `!w.live`.
+4. “Live” label can stay stale for up to ~20 s after live samples stop (only recomputed on message). Timer to drop to “updating” after `liveStatusWindowMs`.
+5. Background tab shows “Updating every 15 s” while stream is closed and poll is off — label/consistency only.
+6. A stalled browser can leave the watch handler blocked in `stream.Send` (hub already dropped it); bounded by TCP. Write deadline / send timeout.
+7. Agent live edges: ticker recreated on every SetLive renew (up to 2 s gap); `liveOut` not drained on turn-off (stale samples); late SetLive after Unwatch can re-arm until TTL.
+8. Live samples skip the stored-path time bounds (future skew / max age) that ingest applies.
+9. Docs note: plain HTTP/1.1 ≈ 6 connections per origin; many live tabs can queue other API calls (HTTPS+HTTP/2 fixes).
+10. Rare reconnect race: invalidate-before-subscribe can miss a stored batch while poll is off. Re-fetch after first stream message.

@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 
 	"github.com/clickmaster4285/nexus_infrastructure/backend/core/internal/db/sqlc"
@@ -78,7 +79,9 @@ func handleLogin(pool *pgxpool.Pool) http.HandlerFunc {
 				http.Error(w, "invalid email or password", http.StatusUnauthorized)
 				return
 			}
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			// Never send driver/DB details (user, host, port) to the browser.
+			log.Printf("auth login: lookup failed: %v", err)
+			http.Error(w, "could not sign in", http.StatusInternalServerError)
 			return
 		}
 		if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(body.Password)); err != nil {

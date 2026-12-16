@@ -1,0 +1,36 @@
+# Backlog — fix later, one at a time
+
+_Last updated: 2026-12-16 (auth login error leak fixed)_
+
+How we use this file:
+
+1. When we find a real issue (bug, leak, rough edge), **write it here** (or point to a plan section that already lists it).
+2. Do **not** fix it in the same breath unless it’s blocking the current task.
+3. Later, pick **one** item, fix it as a small piece, tick it, commit.
+
+Related lists (don’t duplicate everything — link instead):
+
+- Phase 3 small issues: [PHASE3.md](PHASE3.md) “Small issues left on purpose”
+- Step 4 final review (2 Important + 8 Minor): [step4 plan Task 7](superpowers/plans/2026-12-12-live-connections-step4-browser-live.md) — fix Important before 4b
+- Frontend prototype debt: [STATUS.md](STATUS.md) “Known issues”
+
+---
+
+## Open
+
+### Live connections Step 4 — review leftovers
+
+- **Found:** 2026-12-15 final review.
+- **What:** Full numbered list lives in the [step4 plan](superpowers/plans/2026-12-12-live-connections-step4-browser-live.md) (Task 7 Step 2).
+  - **Important (before 4b):** (1) root `.env` timing overrides ignored (`init` before godotenv); (2) watch stream dies forever if a DB blip is treated as logout.
+  - **Minor:** live fan-out to non-1h tabs, stale Live label, background label, slow Send pin, agent live edges, live time bounds, HTTP/1.1 conn note, reconnect race.
+- **Status:** open — Important first, then Minors one at a time or with 4b.
+
+---
+
+## Done
+
+### Auth — login shows raw database errors in the UI
+
+- **Fixed:** 2026-12-16 — `auth.go` login lookup failure now returns `could not sign in` and logs the real error server-side only.
+- **Found:** 2026-12-16 (DB container stopped → Sign In failed).
