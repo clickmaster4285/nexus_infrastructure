@@ -159,6 +159,12 @@ export function LiveMetricsProvider({ children }: { children: ReactNode }) {
               attempt.abort();
             }
           }, 5_000);
+          // Don't wait for the next heartbeat (~20 s) to drop "Live" after samples stop.
+          const liveWatch = setInterval(() => {
+            if (lastLiveAt > 0 && Date.now() - lastLiveAt >= timings.liveStatusWindowMs) {
+              setStatus("updating");
+            }
+          }, 1_000);
 
           try {
             const stream = metricsClient.watchMetrics(
@@ -187,6 +193,7 @@ export function LiveMetricsProvider({ children }: { children: ReactNode }) {
             }
           } finally {
             clearInterval(stall);
+            clearInterval(liveWatch);
           }
 
           if (cancelled) return;
