@@ -1,6 +1,6 @@
 # Backlog — fix later, one at a time
 
-_Last updated: 2026-12-16 (minor #4 live label timer)_
+_Last updated: 2026-12-16 (minor #5 background paused label)_
 
 How we use this file:
 
@@ -23,12 +23,17 @@ Related lists (don’t duplicate everything — link instead):
 - **Found:** 2026-12-15 final review.
 - **What:** Full numbered list lives in the [step4 plan](superpowers/plans/2026-12-12-live-connections-step4-browser-live.md) (Task 7 Step 2).
   - **Important (before 4b):** ~~(1) timings `.env` load~~ ✅; ~~(2) watch stream vs DB blip~~ ✅ fixed 2026-12-16.
-  - **Minor:** ~~live fan-out~~ ✅; ~~stale Live label~~ ✅; background label, slow Send pin, agent live edges, live time bounds, HTTP/1.1 conn note, reconnect race.
+  - **Minor:** ~~live fan-out~~ ✅; ~~stale Live label~~ ✅; ~~background label~~ ✅; slow Send pin, agent live edges, live time bounds, HTTP/1.1 conn note, reconnect race.
 - **Status:** open — remaining Minors one at a time, then 4b.
 
 ---
 
 ## Done
+
+### Step 4 review #5 — background tab “Updating every 15 s” while not updating
+
+- **Fixed:** 2026-12-16 — hidden tab sets `paused` (same as idle), not `updating`.
+- **Found:** 2026-12-15 final review.
 
 ### Step 4 review #4 — stale “Live” label after samples stop
 

@@ -104,13 +104,11 @@ export function LiveMetricsProvider({ children }: { children: ReactNode }) {
       reg.setStatus("off");
       return;
     }
-    if (idle) {
+    // Idle or background: stream stopped (Unwatch). "paused" matches Done-when
+    // and does not claim "Updating every 15 s" while the live stream is down.
+    // (paused → poll may still run as fallback; live 2 s sampling does not.)
+    if (idle || !visible) {
       reg.setStatus("paused");
-      return;
-    }
-    if (!visible) {
-      // Background tab: stream stopped (Unwatch). Show updating until back.
-      reg.setStatus("updating");
     }
   }, [active, idle, visible]);
 

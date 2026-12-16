@@ -327,7 +327,7 @@ Important (before 4b):
 Minor (can wait / with 4b):
 3. ~~Live samples fan-out to 24h/7d/30d watchers → wrong “Live” label.~~ ✅ fixed 2026-12-16 — skip `ev.live` when `!w.live`.
 4. ~~“Live” label stale up to ~20 s after samples stop.~~ ✅ fixed 2026-12-16 — 1 s timer drops to `updating` after `liveStatusWindowMs`.
-5. Background tab shows “Updating every 15 s” while stream is closed and poll is off — label/consistency only.
+5. ~~Background tab “Updating every 15 s” while stream/poll off.~~ ✅ fixed 2026-12-16 — hidden tab → `paused`.
 6. A stalled browser can leave the watch handler blocked in `stream.Send` (hub already dropped it); bounded by TCP. Write deadline / send timeout.
 7. Agent live edges: ticker recreated on every SetLive renew (up to 2 s gap); `liveOut` not drained on turn-off (stale samples); late SetLive after Unwatch can re-arm until TTL.
 8. Live samples skip the stored-path time bounds (future skew / max age) that ingest applies.
