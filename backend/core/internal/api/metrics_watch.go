@@ -22,15 +22,41 @@ type metricsWatchService struct {
 	pool *pgxpool.Pool
 }
 
+type watchResponseWriterKey struct{}
+
+// How long a single stream.Send may block before we give up on a stalled client.
+// Var so scratch tests can shorten it.
+var watchSendTimeout = 10 * time.Second
+
 // newMetricsWatchHandler returns the Connect path prefix and handler for
 // WatchMetrics. Mount it behind requireAuth (same cookie login as REST).
+// The wrapper stashes the ResponseWriter so sends can use a write deadline.
 func newMetricsWatchHandler(pool *pgxpool.Pool) (string, http.Handler) {
-	return metricsv1connect.NewMetricsServiceHandler(&metricsWatchService{pool: pool},
+	path, inner := metricsv1connect.NewMetricsServiceHandler(&metricsWatchService{pool: pool},
 		connect.WithRecover(func(_ context.Context, spec connect.Spec, _ http.Header, p any) error {
 			log.Printf("metrics watch: panic in %s: %v", spec.Procedure, p)
 			return connect.NewError(connect.CodeInternal, errors.New("internal error"))
 		}),
 	)
+	return path, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), watchResponseWriterKey{}, w)
+		inner.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+// sendWatch sends msg with a write deadline so a stalled browser cannot pin
+// this handler inside stream.Send after the hub already dropped it.
+func sendWatch(
+	ctx context.Context,
+	stream *connect.ServerStream[metricsv1.WatchMetricsResponse],
+	msg *metricsv1.WatchMetricsResponse,
+) error {
+	if w, ok := ctx.Value(watchResponseWriterKey{}).(http.ResponseWriter); ok {
+		rc := http.NewResponseController(w)
+		_ = rc.SetWriteDeadline(time.Now().Add(watchSendTimeout))
+		defer func() { _ = rc.SetWriteDeadline(time.Time{}) }() // clear
+	}
+	return stream.Send(msg)
 }
 
 // WatchMetrics: one long-lived stream per browser tab for one resource.
@@ -59,7 +85,7 @@ func (s *metricsWatchService) WatchMetrics(
 	defer cancel()
 
 	// Immediate heartbeat: browser knows the door is open.
-	if err := stream.Send(&metricsv1.WatchMetricsResponse{}); err != nil {
+	if err := sendWatch(ctx, stream, &metricsv1.WatchMetricsResponse{}); err != nil {
 		return err
 	}
 
@@ -79,14 +105,14 @@ func (s *metricsWatchService) WatchMetrics(
 		case <-dropped:
 			return connect.NewError(connect.CodeResourceExhausted, errors.New("watcher fell behind"))
 		case ev := <-events:
-			if err := stream.Send(&metricsv1.WatchMetricsResponse{
+			if err := sendWatch(ctx, stream, &metricsv1.WatchMetricsResponse{
 				Samples: ev.samples,
 				Live:    ev.live,
 			}); err != nil {
 				return err
 			}
 		case <-heartbeat.C:
-			if err := stream.Send(&metricsv1.WatchMetricsResponse{}); err != nil {
+			if err := sendWatch(ctx, stream, &metricsv1.WatchMetricsResponse{}); err != nil {
 				return err
 			}
 		case <-recheck.C:
