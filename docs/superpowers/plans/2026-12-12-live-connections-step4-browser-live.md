@@ -325,7 +325,7 @@ Important (before 4b):
 2. ~~Transient DB error on watch session recheck → Unauthenticated → frontend never reconnects.~~ ✅ fixed 2026-12-16 — Unavailable on DB blip; Unauthenticated only for real logout.
 
 Minor (can wait / with 4b):
-3. Live samples are fan-out to every watcher of the resource, including tabs on 24h/7d/30d (`live=false`) → wrong “Live” label on that tab. Skip live events when `!w.live`.
+3. ~~Live samples fan-out to 24h/7d/30d watchers → wrong “Live” label.~~ ✅ fixed 2026-12-16 — skip `ev.live` when `!w.live`.
 4. “Live” label can stay stale for up to ~20 s after live samples stop (only recomputed on message). Timer to drop to “updating” after `liveStatusWindowMs`.
 5. Background tab shows “Updating every 15 s” while stream is closed and poll is off — label/consistency only.
 6. A stalled browser can leave the watch handler blocked in `stream.Send` (hub already dropped it); bounded by TCP. Write deadline / send timeout.

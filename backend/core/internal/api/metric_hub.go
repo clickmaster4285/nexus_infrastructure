@@ -70,7 +70,7 @@ func pokeIfLiveEdge(resourceID string, before, after int) {
 }
 
 // subscribe registers a watcher for resourceID.
-// events gets every published event (buffer watchBuffer).
+// events gets stored batches for every watcher; live samples only if live=true.
 // dropped is closed if the watcher fell behind (its events are then discarded).
 // cancel is safe to call twice.
 func (h *metricHub) subscribe(resourceID string, live bool) (events <-chan watchEvent, dropped <-chan struct{}, cancel func()) {
@@ -114,9 +114,10 @@ func (h *metricHub) subscribe(resourceID string, live bool) (events <-chan watch
 	return w.events, w.dropped, cancel
 }
 
-// publish sends ev to every watcher of resourceID. It never blocks: a
-// watcher whose buffer is full is removed and its dropped channel closed,
-// so a stalled browser cannot slow ingest or the agent stream.
+// publish sends ev to watchers of resourceID. Live samples go only to
+// watchers that asked for live (1h); stored batches go to everyone.
+// It never blocks: a watcher whose buffer is full is removed and its
+// dropped channel closed, so a stalled browser cannot slow ingest.
 func (h *metricHub) publish(resourceID string, ev watchEvent) {
 	h.mu.Lock()
 	set := h.watchers[resourceID]
@@ -128,6 +129,9 @@ func (h *metricHub) publish(resourceID string, ev watchEvent) {
 	before := countLive(set)
 	var slow []*watcher
 	for w := range set {
+		if ev.live && !w.live {
+			continue // 24h/7d/30d tabs don't get 2 s live samples
+		}
 		select {
 		case w.events <- ev:
 		default:

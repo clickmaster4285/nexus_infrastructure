@@ -1,6 +1,6 @@
 # Backlog — fix later, one at a time
 
-_Last updated: 2026-12-16 (watch session recheck vs DB blip)_
+_Last updated: 2026-12-16 (minor #3 live fan-out)_
 
 How we use this file:
 
@@ -23,12 +23,17 @@ Related lists (don’t duplicate everything — link instead):
 - **Found:** 2026-12-15 final review.
 - **What:** Full numbered list lives in the [step4 plan](superpowers/plans/2026-12-12-live-connections-step4-browser-live.md) (Task 7 Step 2).
   - **Important (before 4b):** ~~(1) timings `.env` load~~ ✅; ~~(2) watch stream vs DB blip~~ ✅ fixed 2026-12-16.
-  - **Minor:** live fan-out to non-1h tabs, stale Live label, background label, slow Send pin, agent live edges, live time bounds, HTTP/1.1 conn note, reconnect race.
-- **Status:** open — Minors one at a time or with 4b.
+  - **Minor:** ~~live fan-out to non-1h tabs~~ ✅; stale Live label, background label, slow Send pin, agent live edges, live time bounds, HTTP/1.1 conn note, reconnect race.
+- **Status:** open — remaining Minors one at a time, then 4b.
 
 ---
 
 ## Done
+
+### Step 4 review #3 — live samples fan-out to non-1h watchers
+
+- **Fixed:** 2026-12-16 — `metricHub.publish` skips `ev.live` for watchers with `!w.live`.
+- **Found:** 2026-12-15 final review.
 
 ### Step 4 review #2 — watch stream dies forever after DB blip
 
