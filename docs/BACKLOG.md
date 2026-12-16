@@ -1,6 +1,6 @@
 # Backlog — fix later, one at a time
 
-_Last updated: 2026-12-16 (timings LoadTimings after godotenv)_
+_Last updated: 2026-12-16 (watch session recheck vs DB blip)_
 
 How we use this file:
 
@@ -22,13 +22,18 @@ Related lists (don’t duplicate everything — link instead):
 
 - **Found:** 2026-12-15 final review.
 - **What:** Full numbered list lives in the [step4 plan](superpowers/plans/2026-12-12-live-connections-step4-browser-live.md) (Task 7 Step 2).
-  - **Important (before 4b):** ~~(1) timings `.env` load~~ ✅ fixed 2026-12-16; (2) watch stream dies forever if a DB blip is treated as logout.
+  - **Important (before 4b):** ~~(1) timings `.env` load~~ ✅; ~~(2) watch stream vs DB blip~~ ✅ fixed 2026-12-16.
   - **Minor:** live fan-out to non-1h tabs, stale Live label, background label, slow Send pin, agent live edges, live time bounds, HTTP/1.1 conn note, reconnect race.
-- **Status:** open — Important #2 next, then Minors one at a time or with 4b.
+- **Status:** open — Minors one at a time or with 4b.
 
 ---
 
 ## Done
+
+### Step 4 review #2 — watch stream dies forever after DB blip
+
+- **Fixed:** 2026-12-16 — session recheck returns Unavailable (not Unauthenticated) on transient DB errors; real logout still ends the stream. Frontend already reconnects on Unavailable.
+- **Found:** 2026-12-15 final review.
 
 ### Step 4 review #1 — root `.env` timing overrides ignored
 

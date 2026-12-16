@@ -91,7 +91,13 @@ func (s *metricsWatchService) WatchMetrics(
 			}
 		case <-recheck.C:
 			if _, err := sessionUserFromHeader(ctx, q, headers); err != nil {
-				return connect.NewError(connect.CodeUnauthenticated, errors.New("unauthorized"))
+				// Real logout / expired session → stop forever (browser stays off).
+				// Transient DB errors → Unavailable so the client reconnects.
+				if errors.Is(err, errUnauthorized) {
+					return connect.NewError(connect.CodeUnauthenticated, errors.New("unauthorized"))
+				}
+				log.Printf("metrics watch: session recheck: %v", err)
+				return connect.NewError(connect.CodeUnavailable, errors.New("session recheck failed"))
 			}
 		}
 	}

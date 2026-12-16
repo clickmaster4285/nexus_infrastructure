@@ -103,7 +103,12 @@ func handleMe(pool *pgxpool.Pool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		user, err := loadUserFromRequest(r, q)
 		if err != nil {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			if errors.Is(err, errUnauthorized) {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			log.Printf("auth me: session lookup: %v", err)
+			http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
