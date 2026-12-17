@@ -331,5 +331,5 @@ Minor (can wait / with 4b):
 6. ~~Stalled browser pins watch handler in `stream.Send`.~~ ✅ fixed 2026-12-16 — 10 s write deadline per send.
 7. ~~Agent live edges (ticker renew gap / undrained liveOut / late SetLive).~~ ✅ fixed 2026-12-17.
 8. ~~Live samples skip stored time bounds.~~ ✅ fixed 2026-12-17 — same window as ingest + rate-limited clock/NTP log.
-9. Docs note: plain HTTP/1.1 ≈ 6 connections per origin; many live tabs can queue other API calls (HTTPS+HTTP/2 fixes).
+9. ~~Docs note: HTTP/1.1 ≈ 6 conns / many live tabs.~~ ✅ fixed 2026-12-17 — PHASE3 “Browser connection budget”.
 10. Rare reconnect race: invalidate-before-subscribe can miss a stored batch while poll is off. Re-fetch after first stream message.
