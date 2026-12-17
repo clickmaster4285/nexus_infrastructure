@@ -114,14 +114,15 @@ Ordered plan (auth first, then resources): **[docs/PHASE2.md](docs/PHASE2.md)**.
 - [x] 2 Agent disk buffer (24 h / 50 MB, JSON lines) — done 2026-12-10, agent 0.1.2
 - [x] 3 Agent ↔ API on a gRPC stream (Connect) — done 2026-12-12, agent 0.2.1, REST agent routes removed, VM checks pass
 - [x] 4 Browser live metrics stream (Connect server-streaming); 2 s live-only sampling while watched on the 1h chart, never stored; read-only update-rate label — done 2026-12-15, agent 0.3.0, VM Done-when pass ([plan](docs/superpowers/plans/2026-12-12-live-connections-step4-browser-live.md))
-- [ ] 4b `cpu.max` per 15 s so short spikes keep their full height in history (+~4 % rows) — code 2026-12-17 (agent 0.4.0); VM Done-when pending ([plan](docs/superpowers/plans/2026-12-17-live-connections-step4b-cpu-max.md))
+- [x] 4b `cpu.max` per 15 s so short spikes keep their full height in history (+~4 % rows) — done 2026-12-17, agent 0.4.0, VM checked ([plan](docs/superpowers/plans/2026-12-17-live-connections-step4b-cpu-max.md))
 - [ ] 5+ More live streams (agent status, All Servers, alerts), then browser terminal (WebSocket)
 
-**Step 3b onwards:**
+**Step 3b onwards:** [design](docs/superpowers/specs/2026-12-17-step3b-alert-rules.md) (approach A — minimal threshold; owner 2026-12-17)
 
-- [ ] Alert rules CRUD + an evaluator worker (threshold rules, dedupe, state changes)
+- [ ] **Piece 1:** `alert_rules` table + REST CRUD (`/api/alert-rules`) — [plan](docs/superpowers/plans/2026-12-17-step3b-piece1-alert-rules-crud.md) (no evaluator yet)
+- [ ] **Piece 2:** `alerts` table + evaluator worker (threshold, dedupe, state changes)
+- [ ] **Piece 3:** Alerts API (list, acknowledge, resolve, assign, silence) – swap `useAlerts` / `useAlertRules`
 - [ ] Design with alerts: store 2 s detail automatically during trouble (e.g. CPU > 80 %), with a hard limit — see the live connections design, "Later, with Step 3b alerts"
-- [ ] Alerts API (list, acknowledge, resolve, assign, silence) – swap `useAlerts` / `useAlertRules`
 - [ ] Incidents API – swap `useIncidents`; create an incident from an alert
 - [ ] Every mutation writes an audit event; Audit Logs page reads it
 - [ ] Notifications: email/webhook adapter
@@ -140,6 +141,6 @@ OpenTelemetry traces/APM · dependency graph and root-cause analysis · anomaly 
 
 ## Next action
 
-**Next:** live connections **4b** VM Done-when — upgrade agent to **0.4.0**, short CPU burst, confirm `cpu.max` vs average ([plan](docs/superpowers/plans/2026-12-17-live-connections-step4b-cpu-max.md)). Then **Step 3b**: alert rules + evaluator.
+**Next:** **Step 3b Piece 1** — alert rules CRUD ([spec](docs/superpowers/specs/2026-12-17-step3b-alert-rules.md) · [plan](docs/superpowers/plans/2026-12-17-step3b-piece1-alert-rules-crud.md)). Owner implements task-by-task (copy/paste). Then Piece 2 evaluator.
 
 Details: [docs/PHASE3.md](docs/PHASE3.md) · [docs/PHASE2.md](docs/PHASE2.md) · [docs/BACKEND.md](docs/BACKEND.md) · [docs/LOCAL_INFRA.md](docs/LOCAL_INFRA.md).

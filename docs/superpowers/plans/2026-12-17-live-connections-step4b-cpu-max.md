@@ -36,4 +36,4 @@
 ### Task 3: Docs + VM check
 
 - [x] PHASE3 / PLAN: 4b notes; install version 0.4.0.
-- [ ] Owner: upgrade VM agent; run short `yes` burst; confirm chart + row rate.
+- [x] Owner: upgrade VM agent 0.4.0; burst confirmed — e.g. `cpu.max` ~50% vs `cpu.usage_pct` ~13.5% in the same 15 s (2026-12-17).
