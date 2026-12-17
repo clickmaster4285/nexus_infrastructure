@@ -73,6 +73,14 @@ func newChiRouter(pool *pgxpool.Pool) http.Handler {
 
 		pr.Delete("/api/enrollment-tokens/{id}", handleRevokeEnrollmentToken(pool))
 
+		pr.Route("/api/alert-rules", func(ar chi.Router) {
+			ar.Get("/", handleListAlertRules(pool))
+			ar.Post("/", handleCreateAlertRule(pool))
+			ar.Get("/{id}", handleGetAlertRule(pool))
+			ar.Patch("/{id}", handleUpdateAlertRule(pool))
+			ar.Delete("/{id}", handleDeleteAlertRule(pool))
+		})
+
 		// Browser live metrics (Connect). Same cookie login as REST; chi CORS
 		// / Logger / Recoverer apply. Agents stay on the top-level mux, not here.
 		watchPath, watchHandler := newMetricsWatchHandler(pool)

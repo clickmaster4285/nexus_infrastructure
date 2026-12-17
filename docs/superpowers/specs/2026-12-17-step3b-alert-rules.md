@@ -21,7 +21,7 @@ Incidents, audit, email/webhook stay later checklist items in [PLAN.md](../../..
 
 | Piece | What | Done when |
 |------|------|-----------|
-| **1** | `alert_rules` table + REST CRUD | curl create/list/get/patch/delete on `:5099`; rule stored in DB |
+| **1** | `alert_rules` table + REST CRUD | curl create/list/get/patch/delete; rule stored in DB — **done 2026-12-17** (checked on `:5000`) |
 | **2** | `alerts` table + evaluator worker | high CPU on VM opens a firing alert row |
 | **3** | Alerts API + frontend `useAlerts` / rules list | Alerts page shows the real firing alert |
 | **4+** | Trouble 2 s detail, incidents, audit, notify | As in PLAN.md |
@@ -100,10 +100,10 @@ Optional query later (not Piece 1): `?resourceId=`.
 - Hard-deleting rules (lose history for Piece 2 dedupe later)
 - Changing agent or Timescale schema
 
-### Done when (Piece 1)
+### Done when (Piece 1) — ✅ 2026-12-17
 
 1. Migration applied; `\d alert_rules` shows the columns above.
-2. Logged-in curl on `:5099`: create a rule for the VM’s `resourceId` → `201` with camelCase JSON.
+2. Logged-in curl (owner used `:5000`): create a rule for the VM’s `resourceId` → `201` with camelCase JSON.
 3. List returns it; get by id works; patch `enabled: false` works; delete → gone from list, row has `deleted_at`.
 4. Bad body (empty name, bad metric, missing resource) → `400` / `404` as appropriate.
 5. `PLAN.md` / `PHASE3.md` note Piece 1 done; Piece 2 is next.

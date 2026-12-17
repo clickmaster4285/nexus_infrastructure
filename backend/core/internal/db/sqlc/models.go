@@ -22,6 +22,22 @@ type Agent struct {
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 }
 
+type AlertRule struct {
+	ID              pgtype.UUID        `json:"id"`
+	Name            string             `json:"name"`
+	Description     string             `json:"description"`
+	ResourceID      pgtype.UUID        `json:"resource_id"`
+	MetricName      string             `json:"metric_name"`
+	Operator        string             `json:"operator"`
+	Threshold       float64            `json:"threshold"`
+	DurationSeconds pgtype.Int4        `json:"duration_seconds"`
+	Severity        string             `json:"severity"`
+	Enabled         bool               `json:"enabled"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
+	DeletedAt       pgtype.Timestamptz `json:"deleted_at"`
+}
+
 type EnrollmentToken struct {
 	ID         pgtype.UUID        `json:"id"`
 	SiteID     pgtype.UUID        `json:"site_id"`

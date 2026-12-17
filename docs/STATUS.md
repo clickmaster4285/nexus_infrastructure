@@ -5,7 +5,7 @@ _Snapshot: 2026-12-02 (Phase 3a built), branch `mod/sites`. Earlier snapshot: 20
 ## Summary
 
 - **Frontend:** large, polished UI prototype. 63 routes (47 prerendered pages), ~320 source files, ~12k lines of mock data. Typecheck passes.
-- **Backend:** Go API in `backend/core` (auth + sessions, sites, resources, agent enroll/ingest, enrollment tokens, metrics query) on Postgres + TimescaleDB; host agent `nexus-agent` in `backend/agent`. No alerts, incidents, audit or workers yet ([PLAN.md](../PLAN.md) Phase 3b).
+- **Backend:** Go API in `backend/core` (auth + sessions, sites, resources, agent enroll/ingest, enrollment tokens, metrics query, **alert rules CRUD**) on Postgres + TimescaleDB; host agent `nexus-agent` in `backend/agent`. No firing alerts, incidents, audit or workers yet ([PLAN.md](../PLAN.md) Phase 3b Piece 2+).
 - **Data:** login, Server Sites, Site Detail, All Servers, Network Devices and resource detail (with live metrics) come from the API. Every other page is still mock data in browser memory.
 - **Quality gates:** `npm run typecheck` (TypeScript 7) only. Lint, tests and CI intentionally not used for now.
 

@@ -119,7 +119,7 @@ Ordered plan (auth first, then resources): **[docs/PHASE2.md](docs/PHASE2.md)**.
 
 **Step 3b onwards:** [design](docs/superpowers/specs/2026-12-17-step3b-alert-rules.md) (approach A — minimal threshold; owner 2026-12-17)
 
-- [ ] **Piece 1:** `alert_rules` table + REST CRUD (`/api/alert-rules`) — [plan](docs/superpowers/plans/2026-12-17-step3b-piece1-alert-rules-crud.md) (no evaluator yet)
+- [x] **Piece 1:** `alert_rules` table + REST CRUD (`/api/alert-rules`) — [plan](docs/superpowers/plans/2026-12-17-step3b-piece1-alert-rules-crud.md) — done 2026-12-17 (curl create/list/get/patch/delete + bad metric 400)
 - [ ] **Piece 2:** `alerts` table + evaluator worker (threshold, dedupe, state changes)
 - [ ] **Piece 3:** Alerts API (list, acknowledge, resolve, assign, silence) – swap `useAlerts` / `useAlertRules`
 - [ ] Design with alerts: store 2 s detail automatically during trouble (e.g. CPU > 80 %), with a hard limit — see the live connections design, "Later, with Step 3b alerts"
@@ -141,6 +141,6 @@ OpenTelemetry traces/APM · dependency graph and root-cause analysis · anomaly 
 
 ## Next action
 
-**Next:** **Step 3b Piece 1** — alert rules CRUD ([spec](docs/superpowers/specs/2026-12-17-step3b-alert-rules.md) · [plan](docs/superpowers/plans/2026-12-17-step3b-piece1-alert-rules-crud.md)). Owner implements task-by-task (copy/paste). Then Piece 2 evaluator.
+**Next:** **Step 3b Piece 2** — `alerts` table + evaluator ([spec](docs/superpowers/specs/2026-12-17-step3b-alert-rules.md)). Piece 1 CRUD done 2026-12-17.
 
 Details: [docs/PHASE3.md](docs/PHASE3.md) · [docs/PHASE2.md](docs/PHASE2.md) · [docs/BACKEND.md](docs/BACKEND.md) · [docs/LOCAL_INFRA.md](docs/LOCAL_INFRA.md).

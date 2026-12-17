@@ -33,12 +33,12 @@
 
 | # | Task | Done when |
 |---|------|-----------|
-| 1 | Migration `alert_rules` | goose up; table exists |
-| 2 | sqlc queries + generate | `AlertRule` type in `sqlc` |
-| 3 | Handler types + helpers | file compiles with stubs |
-| 4 | CRUD handlers | list/create/get/patch/delete work |
-| 5 | Wire router + curl Done-when | all 5 checks pass |
-| 6 | Docs (PLAN / PHASE3) | Piece 1 marked done |
+| 1 | Migration `alert_rules` | goose up; table exists — **done 2026-12-17** (`20261217080455_…`) |
+| 2 | sqlc queries + generate | `AlertRule` type in `sqlc` — **done 2026-12-17** |
+| 3 | Handler types + helpers | file compiles with stubs — **done 2026-12-17** |
+| 4 | CRUD handlers | list/create/get/patch/delete work — **done 2026-12-17** |
+| 5 | Wire router + curl Done-when | all checks pass — **done 2026-12-17** |
+| 6 | Docs (PLAN / PHASE3) | Piece 1 marked done — **done 2026-12-17** |
 
 ---
 
@@ -46,22 +46,22 @@
 
 | File | Action |
 |------|--------|
-| `backend/core/migrations/20261217120000_create_alert_rules.sql` | **Create** |
-| `backend/core/internal/db/queries/alert_rules.sql` | **Create** |
-| `backend/core/internal/db/sqlc/*` | **Generate** via `sqlc generate` |
-| `backend/core/internal/api/alert_rules.go` | **Create** |
-| `backend/core/internal/api/router.go` | **Modify** — add route group |
-| `PLAN.md`, `docs/PHASE3.md` | **Modify** — progress |
+| `backend/core/migrations/20261217080455_create_alert_rules.sql` | **Created** (goose create) ✅ |
+| `backend/core/internal/db/queries/alert_rules.sql` | **Created** ✅ |
+| `backend/core/internal/db/sqlc/alert_rules.sql.go` (+ `AlertRule` in models) | **Generated** ✅ |
+| `backend/core/internal/api/alert_rules.go` | **Created** (types + full CRUD) ✅ |
+| `backend/core/internal/api/router.go` | **Modified** — `/api/alert-rules` ✅ |
+| `PLAN.md`, `docs/PHASE3.md` | **Updated** — Piece 1 done ✅ |
 
 Copy patterns from: `migrations/20261202120000_create_resources.sql`, `internal/db/queries/sites.sql`, `internal/api/sites.go`, `router.go`.
 
 ---
 
-### Task 1: Migration
+### Task 1: Migration ✅
 
-**Files:** Create `backend/core/migrations/20261217120000_create_alert_rules.sql`
+**Files:** `backend/core/migrations/20261217080455_create_alert_rules.sql` (goose create; applied 2026-12-17)
 
-- [ ] **Step 1.1 — Create the migration file** with this exact contents:
+- [x] **Step 1.1 — Create the migration file** with this exact contents:
 
 ```sql
 -- +goose Up
@@ -96,22 +96,27 @@ CREATE INDEX alert_rules_enabled_live_idx
 DROP TABLE IF EXISTS alert_rules;
 ```
 
-- [ ] **Step 1.2 — Apply** (you run; use your real `DATABASE_URL` from `.env`):
+- [x] **Step 1.2 — Apply** (you run; use your real `DATABASE_URL` from `.env`):
 
 ```bash
 cd backend/core
 goose -dir migrations postgres "$DATABASE_URL" up
 ```
 
-- [ ] **Step 1.3 — Check** in psql/pgAdmin: table `alert_rules` exists with the columns above.
+- [x] **Step 1.3 — Check** in psql/pgAdmin: table `alert_rules` exists with the columns above.
 
 ---
 
-### Task 2: sqlc queries
+### Task 2: sqlc queries ✅
 
-**Files:** Create `backend/core/internal/db/queries/alert_rules.sql` → then generate.
+**Files:** `backend/core/internal/db/queries/alert_rules.sql` → generated `internal/db/sqlc/alert_rules.sql.go`
 
-- [ ] **Step 2.1 — Create `alert_rules.sql`** with:
+**Generated types to use in Task 3–4:**
+- `sqlc.AlertRule` — `DurationSeconds` is `pgtype.Int4` (`.Valid` + `.Int32`)
+- `CreateAlertRuleParams` — same; null duration → `pgtype.Int4{}`
+- `UpdateAlertRuleParams` — optional fields are `pgtype.Text` / `UUID` / `Float8` / `Int4` / `Bool` (omit = `Valid: false`)
+
+- [x] **Step 2.1 — Create `alert_rules.sql`** with:
 
 ```sql
 -- name: ListAlertRules :many
@@ -154,7 +159,7 @@ SET deleted_at = now(), updated_at = now()
 WHERE id = $1 AND deleted_at IS NULL;
 ```
 
-- [ ] **Step 2.2 — Generate**
+- [x] **Step 2.2 — Generate**
 
 ```bash
 cd backend/core
@@ -163,16 +168,16 @@ sqlc generate
 
 Expected: no error; new methods on `sqlc.Queries` (`ListAlertRules`, `GetAlertRule`, `CreateAlertRule`, `UpdateAlertRule`, `SoftDeleteAlertRule`); type `AlertRule` in `internal/db/sqlc/models.go`.
 
-- [ ] **Step 2.3 — Note:** `UpdateAlertRule` with `duration_seconds` / `enabled` via `sqlc.narg` may need a quick look at generated params (pgtype). If `duration_seconds` cannot clear to NULL via PATCH in v1, that is OK — Piece 1 only needs set-or-keep; document if NULL-clear is awkward.
+- [x] **Step 2.3 — Note:** Generated OK. `DurationSeconds` / PATCH optionals are `pgtype.*` (`Valid: false` = keep). Clearing `duration_seconds` to NULL via PATCH not needed in Piece 1.
 
 ---
 
-### Task 3: Handler file — types only
+### Task 3: Handler file — types only ✅
 
-**Files:** Create `backend/core/internal/api/alert_rules.go`  
+**Files:** `backend/core/internal/api/alert_rules.go` (types + helpers; `go build ./internal/api/` OK 2026-12-17)  
 **Reuse:** `writeJSON`, `isUniqueViolation` already in `sites.go` (same package `api`).
 
-- [ ] **Step 3.1 — Create the file** with package, imports, public JSON type, allowlists, body, normalize/validate, id helper. Paste this skeleton:
+- [x] **Step 3.1 — Create the file** with package, imports, public JSON type, allowlists, body, normalize/validate, id helper. Paste this skeleton:
 
 ```go
 package api
@@ -292,20 +297,11 @@ func alertRuleIDFromURL(w http.ResponseWriter, r *http.Request) (pgtype.UUID, bo
 }
 ```
 
-Add `"time"` to the import list (skeleton uses `time.Time`).
-
-- [ ] **Step 3.2 — Fix compile** after paste: match generated sqlc field names (`DurationSeconds` may be `pgtype.Int4` — adjust `alertRuleToPublic` to whatever `sqlc generate` emitted). Run:
-
-```bash
-cd backend/core
-go build ./internal/api/
-```
-
-Expected: may fail until handlers exist — either add empty handler stubs that return 501, or go straight to Task 4. Prefer Task 4 next.
+- [x] **Step 3.2 — Fix compile** — passed with types-only file (`DurationSeconds` as `pgtype.Int4` / `.Int32`). Handlers = Task 4.
 
 ---
 
-### Task 4: CRUD handlers (one at a time)
+### Task 4: CRUD handlers (one at a time) ✅
 
 Still in `alert_rules.go`. Pattern = `sites.go` (decode → normalize → validate → sqlc → `writeJSON` / errors).
 
@@ -339,7 +335,9 @@ Expected: success.
 
 ---
 
-### Task 5: Router + curl Done-when
+### Task 5: Router + curl Done-when ✅
+
+Checked on `:5000` 2026-12-17: create/list/get/patch/delete; soft-deleted GET 404; bad `metricName` → 400. (First goose up had empty SQL — fixed with `down` then `up` after filling the file.)
 
 **Files:** Modify `backend/core/internal/api/router.go` (inside the `requireAuth` group, next to sites/resources).
 
@@ -421,10 +419,10 @@ curl -b /tmp/nexus-cookies -X POST http://127.0.0.1:5099/api/alert-rules \
 
 ---
 
-### Task 6: Docs
+### Task 6: Docs ✅
 
-- [ ] **Step 6.1 — `PLAN.md`:** under Step 3b, mark Piece 1 (rules CRUD) done; leave evaluator unchecked; link spec + this plan.
-- [ ] **Step 6.2 — `docs/PHASE3.md` “Next”:** note Piece 1 done; next = Piece 2 evaluator.
+- [x] **Step 6.1 — `PLAN.md`:** Piece 1 marked done; Next → Piece 2.
+- [x] **Step 6.2 — `docs/PHASE3.md`:** Piece 1 checked; goose empty-Up note.
 - [ ] **Step 6.3 — Optional commit message** (you commit when ready; do not auto-commit):
 
 ```
