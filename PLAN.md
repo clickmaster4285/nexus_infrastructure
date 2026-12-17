@@ -114,7 +114,7 @@ Ordered plan (auth first, then resources): **[docs/PHASE2.md](docs/PHASE2.md)**.
 - [x] 2 Agent disk buffer (24 h / 50 MB, JSON lines) — done 2026-12-10, agent 0.1.2
 - [x] 3 Agent ↔ API on a gRPC stream (Connect) — done 2026-12-12, agent 0.2.1, REST agent routes removed, VM checks pass
 - [x] 4 Browser live metrics stream (Connect server-streaming); 2 s live-only sampling while watched on the 1h chart, never stored; read-only update-rate label — done 2026-12-15, agent 0.3.0, VM Done-when pass ([plan](docs/superpowers/plans/2026-12-12-live-connections-step4-browser-live.md))
-- [ ] 4b `cpu.max` per 15 s so short spikes keep their full height in history (+~4 % rows)
+- [ ] 4b `cpu.max` per 15 s so short spikes keep their full height in history (+~4 % rows) — code 2026-12-17 (agent 0.4.0); VM Done-when pending ([plan](docs/superpowers/plans/2026-12-17-live-connections-step4b-cpu-max.md))
 - [ ] 5+ More live streams (agent status, All Servers, alerts), then browser terminal (WebSocket)
 
 **Step 3b onwards:**
@@ -140,6 +140,6 @@ OpenTelemetry traces/APM · dependency graph and root-cause analysis · anomaly 
 
 ## Next action
 
-**Next:** live connections **4b** — `cpu.max` per 15 s so short spikes keep their height in history ([design](docs/superpowers/specs/2026-12-07-live-connections-design.md) · [docs/PHASE3.md](docs/PHASE3.md) "Next" · Step 4 review leftovers done in [BACKLOG.md](docs/BACKLOG.md)). Then **Step 3b**: alert rules + evaluator.
+**Next:** live connections **4b** VM Done-when — upgrade agent to **0.4.0**, short CPU burst, confirm `cpu.max` vs average ([plan](docs/superpowers/plans/2026-12-17-live-connections-step4b-cpu-max.md)). Then **Step 3b**: alert rules + evaluator.
 
 Details: [docs/PHASE3.md](docs/PHASE3.md) · [docs/PHASE2.md](docs/PHASE2.md) · [docs/BACKEND.md](docs/BACKEND.md) · [docs/LOCAL_INFRA.md](docs/LOCAL_INFRA.md).

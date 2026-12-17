@@ -86,10 +86,10 @@ function StatTile({ label, value, sub }: { label: string; value: string; sub?: s
   );
 }
 
-type Line = { key: string; label: string };
+type Line = { key: string; label: string; muted?: boolean };
 
-function linesFor(series: MetricSeries[], name: string, labelOf: (s: MetricSeries) => string): Line[] {
-  return series.filter((s) => s.name === name).map((s) => ({ key: seriesKey(s.name, s.device), label: labelOf(s) }));
+function linesFor(series: MetricSeries[], name: string, labelOf: (s: MetricSeries) => string, muted?: boolean): Line[] {
+  return series.filter((s) => s.name === name).map((s) => ({ key: seriesKey(s.name, s.device), label: labelOf(s), muted }));
 }
 
 function MetricChart({
@@ -117,8 +117,8 @@ function MetricChart({
             <defs>
               {lines.map((line, i) => (
                 <linearGradient key={line.key} id={`${gradientPrefix}-${i}`} x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor={COLORS[i % COLORS.length]} stopOpacity={0.2} />
-                  <stop offset="100%" stopColor={COLORS[i % COLORS.length]} stopOpacity={0.015} />
+                  <stop offset="0%" stopColor={COLORS[i % COLORS.length]} stopOpacity={line.muted ? 0.06 : 0.2} />
+                  <stop offset="100%" stopColor={COLORS[i % COLORS.length]} stopOpacity={line.muted ? 0 : 0.015} />
                 </linearGradient>
               ))}
             </defs>
@@ -136,12 +136,13 @@ function MetricChart({
                 type="monotone"
                 dataKey={(row: Record<string, number>) => row[line.key]}
                 name={line.label}
-                stroke={COLORS[i % COLORS.length]}
-                strokeWidth={2}
-                fill={`url(#${gradientPrefix}-${i})`}
+                stroke={line.muted ? "var(--muted-foreground)" : COLORS[i % COLORS.length]}
+                strokeWidth={line.muted ? 1.5 : 2}
+                strokeOpacity={line.muted ? 0.85 : 1}
+                fill={line.muted ? "none" : `url(#${gradientPrefix}-${i})`}
                 connectNulls
                 isAnimationActive={false}
-                activeDot={{ r: 4, strokeWidth: 2, stroke: "var(--card)" }}
+                activeDot={line.muted ? false : { r: 4, strokeWidth: 2, stroke: "var(--card)" }}
               />
             ))}
           </AreaChart>
@@ -250,7 +251,17 @@ export function ResourceMonitoring({ resource }: { resource: Resource }) {
           {stale && <p role="status" className="text-[0.75rem] text-muted-foreground">Loading {range}…</p>}
           {metrics.isError && !stale && <p className="text-[0.75rem] text-rose-600">{getApiErrorMessage(metrics.error, "Could not refresh metrics")}</p>}
           <div className={`grid min-w-0 gap-3 transition-opacity xl:grid-cols-2 ${stale ? "opacity-50" : ""}`}>
-            <MetricChart title="CPU Usage" rows={rows} range={axisRange} yFormat={formatPct} domain={[0, 100]} lines={linesFor(series, "cpu.usage_pct", () => "CPU")} />
+            <MetricChart
+              title="CPU Usage"
+              rows={rows}
+              range={axisRange}
+              yFormat={formatPct}
+              domain={[0, 100]}
+              lines={[
+                ...linesFor(series, "cpu.usage_pct", () => "CPU"),
+                ...linesFor(series, "cpu.max", () => "CPU max", true),
+              ]}
+            />
             <MetricChart title="Memory Usage" rows={rows} range={axisRange} yFormat={formatPct} domain={[0, 100]} lines={linesFor(series, "mem.used_pct", () => "Memory")} />
             <MetricChart title="Network" rows={rows} range={axisRange} yFormat={formatBps} lines={[...linesFor(series, "net.rx_bps", (s) => (s.device ? `In ${s.device}` : "In")), ...linesFor(series, "net.tx_bps", (s) => (s.device ? `Out ${s.device}` : "Out"))]} />
             <MetricChart title="Disk Usage" rows={rows} range={axisRange} yFormat={formatPct} domain={[0, 100]} lines={linesFor(series, "disk.used_pct", (s) => s.device || "disk")} />

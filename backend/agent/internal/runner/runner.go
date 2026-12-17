@@ -82,8 +82,10 @@ type sampler interface {
 // for transient or auth failures; it keeps retrying.
 func Run(ctx context.Context, cfg config.Config, c *client.Client, col *collect.Collector, version string) error {
 	inv := func(ctx context.Context) wire.Inventory { return collect.Inventory(ctx, version) }
+	peak := collect.NewCPUPeak()
+	go peak.Run(ctx) // always-on 2 s probes → cpu.max on each 15 s sample (Step 4b)
 	// Separate collector for live sampling so 15 s stored rates never shift.
-	return newAgent(cfg, c, col, collect.NewCollector(), inv, version).run(ctx)
+	return newAgent(cfg, c, col, collect.NewCollector(), inv, version, peak).run(ctx)
 }
 
 type agent struct {
@@ -99,6 +101,7 @@ type agent struct {
 
 	liveCtl chan *agentv1.SetLive // cap 1, newest wins; session → liveSampler
 	liveOut chan wire.Sample      // cap 4; liveSampler → session (drop newest if full)
+	peak    *collect.CPUPeak      // always-on 2 s CPU peak → cpu.max on 15 s samples
 
 	mu         sync.Mutex
 	unbuffered []wire.Sample // samples the disk buffer refused, oldest first
@@ -110,7 +113,7 @@ type agent struct {
 	invSent time.Time
 }
 
-func newAgent(cfg config.Config, c *client.Client, col, liveCol sampler, inv func(context.Context) wire.Inventory, version string) *agent {
+func newAgent(cfg config.Config, c *client.Client, col, liveCol sampler, inv func(context.Context) wire.Inventory, version string, peak *collect.CPUPeak) *agent {
 	interval := time.Duration(cfg.IntervalSeconds) * time.Second
 	if interval <= 0 {
 		interval = defaultIntervalS * time.Second
@@ -119,7 +122,7 @@ func newAgent(cfg config.Config, c *client.Client, col, liveCol sampler, inv fun
 		interval = intervalOverride
 	}
 	return &agent{
-		c: c, col: col, liveCol: liveCol, inv: inv, version: version, interval: interval,
+		c: c, col: col, liveCol: liveCol, inv: inv, version: version, interval: interval, peak: peak,
 		wake:    make(chan struct{}, 1),
 		liveCtl: make(chan *agentv1.SetLive, 1),
 		liveOut: make(chan wire.Sample, 4),
@@ -221,6 +224,21 @@ func (a *agent) sampleOnce(ctx context.Context, now time.Time) {
 		}
 	}
 	s := a.col.Sample(ctx, now)
+	// Step 4b: attach peak of internal 2 s CPU probes since the last 15 s sample.
+	if a.peak != nil {
+		hasCPU := false
+		for _, v := range s.Values {
+			if v.Name == "cpu.usage_pct" {
+				hasCPU = true
+				break
+			}
+		}
+		if hasCPU {
+			if max, ok := a.peak.TakeMax(); ok {
+				s.Values = append(s.Values, wire.Value{Name: "cpu.max", Value: max})
+			}
+		}
+	}
 	if q != nil {
 		err := pushSample(q, s)
 		if err == nil {

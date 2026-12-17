@@ -4,7 +4,7 @@ import type { Resource } from "@/lib/resources-api";
 export const METRIC_RANGES = { "1h": 3_600_000, "24h": 86_400_000, "7d": 604_800_000, "30d": 2_592_000_000 } as const;
 export type MetricRange = keyof typeof METRIC_RANGES;
 
-export const CHART_METRICS = ["cpu.usage_pct", "mem.used_pct", "net.rx_bps", "net.tx_bps", "disk.used_pct"];
+export const CHART_METRICS = ["cpu.usage_pct", "cpu.max", "mem.used_pct", "net.rx_bps", "net.tx_bps", "disk.used_pct"];
 
 /** Agent counts as offline after this long without a report. */
 export const AGENT_OFFLINE_AFTER_MS = 60_000;
