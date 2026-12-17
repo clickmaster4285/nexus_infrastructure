@@ -184,3 +184,23 @@ func toWatchSamples(samples []*agentv1.Sample) []*metricsv1.MetricSample {
 	}
 	return out
 }
+
+// metricSamplesToWatch maps already-filtered metricSample rows to browser wire types.
+func metricSamplesToWatch(samples []metricSample) []*metricsv1.MetricSample {
+	out := make([]*metricsv1.MetricSample, 0, len(samples))
+	for _, s := range samples {
+		mv := make([]*metricsv1.MetricValue, 0, len(s.Values))
+		for _, v := range s.Values {
+			mv = append(mv, &metricsv1.MetricValue{
+				Name:   v.Name,
+				Device: v.Device,
+				Value:  v.Value,
+			})
+		}
+		out = append(out, &metricsv1.MetricSample{
+			TimeMs: s.Time.UnixMilli(),
+			Values: mv,
+		})
+	}
+	return out
+}

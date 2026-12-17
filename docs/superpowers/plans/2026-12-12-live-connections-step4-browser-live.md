@@ -330,6 +330,6 @@ Minor (can wait / with 4b):
 5. ~~Background tab “Updating every 15 s” while stream/poll off.~~ ✅ fixed 2026-12-16 — hidden tab → `paused`.
 6. ~~Stalled browser pins watch handler in `stream.Send`.~~ ✅ fixed 2026-12-16 — 10 s write deadline per send.
 7. ~~Agent live edges (ticker renew gap / undrained liveOut / late SetLive).~~ ✅ fixed 2026-12-17.
-8. Live samples skip the stored-path time bounds (future skew / max age) that ingest applies.
+8. ~~Live samples skip stored time bounds.~~ ✅ fixed 2026-12-17 — same window as ingest + rate-limited clock/NTP log.
 9. Docs note: plain HTTP/1.1 ≈ 6 connections per origin; many live tabs can queue other API calls (HTTPS+HTTP/2 fixes).
 10. Rare reconnect race: invalidate-before-subscribe can miss a stored batch while poll is off. Re-fetch after first stream message.

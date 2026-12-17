@@ -153,16 +153,26 @@ func validateSamples(samples []metricSample) error {
 	return nil
 }
 
-// ingestSamples stores already-validated samples for one resource. Points
-// outside the time window (relative to now) are dropped; points that already
-// exist are skipped and counted as duplicates. err is a database failure.
-func ingestSamples(ctx context.Context, q *sqlc.Queries, resourceID pgtype.UUID, samples []metricSample, now time.Time) (accepted, duplicates, dropped int, err error) {
-	points := sqlc.InsertMetricPointsSkipDuplicatesParams{ResourceID: resourceID}
+// samplesInTimeWindow keeps samples inside the same window ingestSamples uses
+// (maxFutureSkew / maxPointAge). Used for stored ingest and live fan-out.
+func samplesInTimeWindow(samples []metricSample, now time.Time) (kept []metricSample, dropped int) {
 	for _, s := range samples {
 		if s.Time.After(now.Add(maxFutureSkew)) || s.Time.Before(now.Add(-maxPointAge)) {
 			dropped += len(s.Values)
 			continue
 		}
+		kept = append(kept, s)
+	}
+	return kept, dropped
+}
+
+// ingestSamples stores already-validated samples for one resource. Points
+// outside the time window (relative to now) are dropped; points that already
+// exist are skipped and counted as duplicates. err is a database failure.
+func ingestSamples(ctx context.Context, q *sqlc.Queries, resourceID pgtype.UUID, samples []metricSample, now time.Time) (accepted, duplicates, dropped int, err error) {
+	points := sqlc.InsertMetricPointsSkipDuplicatesParams{ResourceID: resourceID}
+	kept, dropped := samplesInTimeWindow(samples, now)
+	for _, s := range kept {
 		for _, v := range s.Values {
 			points.Times = append(points.Times, pgtype.Timestamptz{Time: s.Time, Valid: true})
 			points.Names = append(points.Names, v.Name)

@@ -246,8 +246,19 @@ func (s *agentService) Connect(ctx context.Context, stream *connect.BidiStream[a
 				}
 				continue
 			}
+			// Same time window as stored ingest so a skewed host clock cannot
+			// paint the live chart; log so ops can tell "clock wrong" from "no data".
+			kept, dropped := samplesInTimeWindow(samples, time.Now())
+			if dropped > 0 && time.Since(lastLiveBadLog) >= time.Minute {
+				log.Printf("agent stream: %s live sample dropped: time outside window (%d values; fix host clock/NTP)",
+					id.AgentID, dropped)
+				lastLiveBadLog = time.Now()
+			}
+			if len(kept) == 0 {
+				continue
+			}
 			metricWatchers.publish(rid, watchEvent{
-				samples: toWatchSamples(m.LiveSample.GetSamples()),
+				samples: metricSamplesToWatch(kept),
 				live:    true,
 			})
 		case *agentv1.AgentMessage_Inventory:
