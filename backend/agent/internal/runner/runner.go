@@ -386,13 +386,13 @@ func batchMsg(seq uint64, samples []wire.Sample) *agentv1.AgentMessage {
 // from liveOut while idle or waiting for an ack (never buffered).
 func (a *agent) session(ctx context.Context, backoff *time.Duration) error {
 	st := a.c.Open(ctx)
-	defer st.Close()
-	// Stream drop / return → stop live sampling (TTL safety net also applies).
-	defer a.offerLive(&agentv1.SetLive{})
-
 	msgs := make(chan *agentv1.ServerMessage)
 	recvErr := make(chan error, 1)
 	done := make(chan struct{})
+	// LIFO: stop accepting SetLive → close stream → turn live off.
+	// So a late SetLive after Unwatch cannot re-arm sampling until TTL.
+	defer a.offerLive(&agentv1.SetLive{})
+	defer st.Close()
 	defer close(done)
 	go func() {
 		for {
@@ -403,10 +403,15 @@ func (a *agent) session(ctx context.Context, backoff *time.Duration) error {
 			}
 			// SetLive must not sit on msgs (waitAck would swallow it).
 			if sl := m.GetSetLive(); sl != nil {
-				a.offerLive(&agentv1.SetLive{
-					IntervalSeconds: sl.GetIntervalSeconds(),
-					TtlSeconds:      sl.GetTtlSeconds(),
-				})
+				select {
+				case <-done:
+					return
+				default:
+					a.offerLive(&agentv1.SetLive{
+						IntervalSeconds: sl.GetIntervalSeconds(),
+						TtlSeconds:      sl.GetTtlSeconds(),
+					})
+				}
 				continue
 			}
 			select {

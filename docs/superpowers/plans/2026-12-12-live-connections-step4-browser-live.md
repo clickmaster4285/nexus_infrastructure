@@ -329,7 +329,7 @@ Minor (can wait / with 4b):
 4. ~~“Live” label stale up to ~20 s after samples stop.~~ ✅ fixed 2026-12-16 — 1 s timer drops to `updating` after `liveStatusWindowMs`.
 5. ~~Background tab “Updating every 15 s” while stream/poll off.~~ ✅ fixed 2026-12-16 — hidden tab → `paused`.
 6. ~~Stalled browser pins watch handler in `stream.Send`.~~ ✅ fixed 2026-12-16 — 10 s write deadline per send.
-7. Agent live edges: ticker recreated on every SetLive renew (up to 2 s gap); `liveOut` not drained on turn-off (stale samples); late SetLive after Unwatch can re-arm until TTL.
+7. ~~Agent live edges (ticker renew gap / undrained liveOut / late SetLive).~~ ✅ fixed 2026-12-17.
 8. Live samples skip the stored-path time bounds (future skew / max age) that ingest applies.
 9. Docs note: plain HTTP/1.1 ≈ 6 connections per origin; many live tabs can queue other API calls (HTTPS+HTTP/2 fixes).
 10. Rare reconnect race: invalidate-before-subscribe can miss a stored batch while poll is off. Re-fetch after first stream message.

@@ -18,11 +18,12 @@ var liveTTLOverride time.Duration
 // Samples go to liveOut only — never the disk buffer.
 func (a *agent) liveSampler(ctx context.Context) {
 	var (
-		tick     *time.Ticker
-		tickC    <-chan time.Time
-		deadline *time.Timer
-		deadC    <-chan time.Time
-		on       bool
+		tick        *time.Ticker
+		tickC       <-chan time.Time
+		deadline    *time.Timer
+		deadC       <-chan time.Time
+		on          bool
+		curInterval time.Duration
 	)
 	stopTick := func() {
 		if tick != nil {
@@ -36,14 +37,25 @@ func (a *agent) liveSampler(ctx context.Context) {
 			deadline, deadC = nil, nil
 		}
 	}
+	drainLiveOut := func() {
+		for {
+			select {
+			case <-a.liveOut:
+			default:
+				return
+			}
+		}
+	}
 	turnOff := func() {
 		if !on {
 			return
 		}
 		log.Print("live sampling off")
 		on = false
+		curInterval = 0
 		stopTick()
 		stopDeadline()
+		drainLiveOut() // no stale samples on the next enable / reconnect
 	}
 	defer turnOff()
 
@@ -63,9 +75,14 @@ func (a *agent) liveSampler(ctx context.Context) {
 			_ = a.liveCol.Sample(ctx, time.Now())
 			on = true
 		}
-		stopTick()
-		tick = time.NewTicker(interval)
-		tickC = tick.C
+		// Renewals only refresh the TTL; recreating the ticker every 30 s
+		// caused up to one missed 2 s beat.
+		if tick == nil || interval != curInterval {
+			stopTick()
+			tick = time.NewTicker(interval)
+			tickC = tick.C
+			curInterval = interval
+		}
 		stopDeadline()
 		deadline = time.NewTimer(ttl)
 		deadC = deadline.C

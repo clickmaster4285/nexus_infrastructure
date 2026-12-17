@@ -1,6 +1,6 @@
 # Backlog — fix later, one at a time
 
-_Last updated: 2026-12-16 (minor #6 watch send write deadline)_
+_Last updated: 2026-12-17 (minor #7 agent live edges)_
 
 How we use this file:
 
@@ -23,12 +23,17 @@ Related lists (don’t duplicate everything — link instead):
 - **Found:** 2026-12-15 final review.
 - **What:** Full numbered list lives in the [step4 plan](superpowers/plans/2026-12-12-live-connections-step4-browser-live.md) (Task 7 Step 2).
   - **Important (before 4b):** ~~(1) timings `.env` load~~ ✅; ~~(2) watch stream vs DB blip~~ ✅ fixed 2026-12-16.
-  - **Minor:** ~~live fan-out~~ ✅; ~~stale Live label~~ ✅; ~~background label~~ ✅; ~~slow Send pin~~ ✅; agent live edges, live time bounds, HTTP/1.1 conn note, reconnect race.
+  - **Minor:** ~~live fan-out~~ ✅; ~~stale Live label~~ ✅; ~~background label~~ ✅; ~~slow Send pin~~ ✅; ~~agent live edges~~ ✅; live time bounds, HTTP/1.1 conn note, reconnect race.
 - **Status:** open — remaining Minors one at a time, then 4b.
 
 ---
 
 ## Done
+
+### Step 4 review #7 — agent live edges (ticker / liveOut / late SetLive)
+
+- **Fixed:** 2026-12-17 — renewals refresh TTL only (no ticker reset); drain `liveOut` on turn-off; ignore SetLive after session `done`; turn live off after stream close.
+- **Found:** 2026-12-15 final review.
 
 ### Step 4 review #6 — stalled browser pins watch handler in stream.Send
 
