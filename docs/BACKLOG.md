@@ -1,6 +1,6 @@
 # Backlog — fix later, one at a time
 
-_Last updated: 2026-12-17 (minor #9 HTTP/1.1 conn note)_
+_Last updated: 2026-12-17 (minor #10 reconnect resync)_
 
 How we use this file:
 
@@ -18,17 +18,21 @@ Related lists (don’t duplicate everything — link instead):
 
 ## Open
 
-### Live connections Step 4 — review leftovers
-
-- **Found:** 2026-12-15 final review.
-- **What:** Full numbered list lives in the [step4 plan](superpowers/plans/2026-12-12-live-connections-step4-browser-live.md) (Task 7 Step 2).
-  - **Important (before 4b):** ~~(1) timings `.env` load~~ ✅; ~~(2) watch stream vs DB blip~~ ✅ fixed 2026-12-16.
-  - **Minor:** ~~live fan-out~~ ✅; ~~stale Live label~~ ✅; ~~background label~~ ✅; ~~slow Send pin~~ ✅; ~~agent live edges~~ ✅; ~~live time bounds~~ ✅; ~~HTTP/1.1 conn note~~ ✅; reconnect race.
-- **Status:** open — remaining Minors one at a time, then 4b.
+_(none — Step 4 review leftovers cleared; next is live connections **4b**)_
 
 ---
 
 ## Done
+
+### Live connections Step 4 — review leftovers (summary)
+
+- **Fixed:** 2026-12-16/17 — Important #1–#2 + Minors #3–#10. Details in entries below and [step4 plan Task 7](superpowers/plans/2026-12-12-live-connections-step4-browser-live.md).
+- **Found:** 2026-12-15 final review.
+
+### Step 4 review #10 — reconnect race (missed batch between REST and subscribe)
+
+- **Fixed:** 2026-12-17 — after first WatchMetrics message, one-shot invalidate of 1h + latest caches.
+- **Found:** 2026-12-15 final review.
 
 ### Step 4 review #9 — HTTP/1.1 ~6 connections per origin
 

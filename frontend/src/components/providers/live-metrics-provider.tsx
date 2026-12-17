@@ -175,6 +175,10 @@ export function LiveMetricsProvider({ children }: { children: ReactNode }) {
                 : "updating",
             );
 
+            // After we're on the stream, re-fetch once so a stored batch that
+            // landed between the pre-stream REST snapshot and subscribe is not missed
+            // (poll is off while streaming).
+            let resynced = false;
             for await (const msg of stream) {
               if (cancelled) break;
               lastMsgAt = Date.now();
@@ -188,6 +192,11 @@ export function LiveMetricsProvider({ children }: { children: ReactNode }) {
                   ? "live"
                   : "updating",
               );
+              if (!resynced) {
+                resynced = true;
+                void queryClient.invalidateQueries({ queryKey: metricKeys.range(resourceId, "1h") });
+                void queryClient.invalidateQueries({ queryKey: metricKeys.latest(resourceId) });
+              }
             }
           } finally {
             clearInterval(stall);

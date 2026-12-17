@@ -140,6 +140,6 @@ OpenTelemetry traces/APM · dependency graph and root-cause analysis · anomaly 
 
 ## Next action
 
-**Next:** Step 4 review Minors one at a time from [docs/BACKLOG.md](docs/BACKLOG.md) (or skip to **4b**); then **4b** `cpu.max` per 15 s ([design](docs/superpowers/specs/2026-12-07-live-connections-design.md) · [docs/PHASE3.md](docs/PHASE3.md) "Next"). Then **Step 3b**: alert rules + evaluator.
+**Next:** live connections **4b** — `cpu.max` per 15 s so short spikes keep their height in history ([design](docs/superpowers/specs/2026-12-07-live-connections-design.md) · [docs/PHASE3.md](docs/PHASE3.md) "Next" · Step 4 review leftovers done in [BACKLOG.md](docs/BACKLOG.md)). Then **Step 3b**: alert rules + evaluator.
 
 Details: [docs/PHASE3.md](docs/PHASE3.md) · [docs/PHASE2.md](docs/PHASE2.md) · [docs/BACKEND.md](docs/BACKEND.md) · [docs/LOCAL_INFRA.md](docs/LOCAL_INFRA.md).

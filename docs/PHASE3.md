@@ -369,7 +369,7 @@ Use `ssh -t` for any command with `sudo` (otherwise: `sudo: A terminal is requir
 
 **Small issues left on purpose (fix when convenient)**  
 Also tracked in [BACKLOG.md](BACKLOG.md) (find → write → fix one at a time).
-- [ ] **Step 4 review leftovers** (full list in [step4 plan Task 7](superpowers/plans/2026-12-12-live-connections-step4-browser-live.md) · [BACKLOG.md](BACKLOG.md)): Important ✅. Minors — ~~#3–#9~~ ✅; reconnect race.
+- [x] **Step 4 review leftovers** (full list in [step4 plan Task 7](superpowers/plans/2026-12-12-live-connections-step4-browser-live.md) · [BACKLOG.md](BACKLOG.md)): Important ✅ + Minors #3–#10 ✅ (2026-12-16/17).
 - [x] **Auth login leaks DB connection details** when Postgres is down — fixed 2026-12-16 (`could not sign in` to client; real error logged). See [BACKLOG.md](BACKLOG.md).
 - [ ] Charts draw a straight line across time with no data (e.g. VM off Dec 7→9 shows as a long diagonal on 7d; again 2026-12-12 on 1h across a 4 min gap). Should leave a gap instead.
 - [ ] Attach token takes over a server from **any** machine without a warning (2026-12-12: an enroll run on the dev PC moved TESTING SERVER's hostname, inventory and charts to the dev PC; fixed by hand: revoke, delete the points, re-enroll on the VM). Idea: warn or ask when the enrolling hostname / machine differs from the server's.
