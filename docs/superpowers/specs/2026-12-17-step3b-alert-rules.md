@@ -22,11 +22,11 @@ Incidents, audit, email/webhook stay later checklist items in [PLAN.md](../../..
 | Piece | What | Done when |
 |------|------|-----------|
 | **1** | `alert_rules` table + REST CRUD | curl create/list/get/patch/delete; rule stored in DB — **done 2026-12-17** (checked on `:5000`) |
-| **2** | `alerts` table + evaluator worker | high CPU on VM opens a firing alert row |
-| **3** | Alerts API + frontend `useAlerts` / rules list | Alerts page shows the real firing alert |
+| **2** | `alerts` table + evaluator + thin `GET /api/alerts` | high CPU on VM → firing row; recover → resolved — design approved 2026-12-17 |
+| **3** | Full Alerts API + frontend `useAlerts` / rules list | Alerts page shows the real firing alert |
 | **4+** | Trouble 2 s detail, incidents, audit, notify | As in PLAN.md |
 
-This doc’s detail below is **Piece 1 only**. Pieces 2+ get their own short design when Piece 1 is done.
+Piece 1 detail below (done). **Piece 2** detail follows after Piece 1.
 
 ---
 
@@ -110,10 +110,78 @@ Optional query later (not Piece 1): `?resourceId=`.
 
 ---
 
-## Later pieces (sketch only — redesign when starting)
+## Piece 2 — Evaluator + `alerts` rows (approved 2026-12-17)
 
-**Piece 2:** `alerts` table + in-process ticker (or small goroutine from `main`) that loads enabled rules, reads latest `metric_points` (or 1m roll-up), opens/resolves alerts with dedupe key `(rule_id, resource_id)`.
+### What it is
 
-**Piece 3:** REST for alerts + swap `useAlerts` / alert-rules UI to API (thin mapping; mock extras stay empty or hidden).
+A background loop in the **same** API process loads enabled rules, reads the latest matching metric, and opens or resolves rows in `alerts`. Thin `GET /api/alerts` so curl can prove it without the mock UI.
 
-**Piece 4:** Trouble window: agent stores 2 s samples while rule breached, hard cap (e.g. ≤ 30 min of 2 s detail per hour).
+### `alerts` columns (v1)
+
+| DB column | JSON | Notes |
+|-----------|------|--------|
+| `id` | `id` | UUID |
+| `rule_id` | `ruleId` | FK → `alert_rules(id)` |
+| `resource_id` | `resourceId` | Denormalized from the rule (easy list/filter) |
+| `status` | `status` | `firing` \| `resolved` |
+| `severity` | `severity` | Copied from the rule at open time |
+| `metric_name` | `metricName` | Copied from the rule |
+| `threshold` | `threshold` | Copied from the rule |
+| `value` | `value` | Last observed metric value |
+| `opened_at` | `openedAt` | When it became firing |
+| `resolved_at` | `resolvedAt` | Null while firing |
+| `updated_at` | `updatedAt` | Last evaluator touch |
+
+**Dedupe:** unique partial index — at most one row with `status = 'firing'` per `rule_id` (a rule already targets one resource).
+
+### Evaluator behaviour
+
+- Started from `main` as a goroutine (with context cancel on process exit).
+- Tick every **15 s** (same ballpark as stored samples; optional env later).
+- Each tick: `ListEnabledAlertRules` → for each rule, latest point for `(resource_id, metric_name, device='')` from `metric_points` (only points newer than ~15 minutes, same idea as `LatestMetrics`).
+- Condition v1: `value > threshold` only (`operator` is always `>` today).
+- **`duration_seconds`:**
+  - `NULL` → open on first bad tick.
+  - `N` → in-memory `firstBadAt[ruleID]`; open only once `now - firstBadAt >= N` seconds of continuous bad ticks; clear the timer when a good tick arrives.
+- Bad + no firing row → `INSERT` firing.
+- Bad + already firing → update `value`, `updated_at`.
+- Good + firing → set `resolved`, `resolved_at`, `value`, `updated_at`.
+- Missing / stale metric → treat as **not bad** (do not open; if firing, leave firing until a good reading resolves — or resolve on stale after 15 min; v1: leave firing if no recent point).
+
+### REST (Piece 2 only)
+
+| Method | Path | Behavior |
+|--------|------|----------|
+| `GET` | `/api/alerts` | List alerts, newest `opened_at` first (firing + resolved). Optional later: `?status=firing` |
+
+No ack / assign / silence in Piece 2.
+
+### Non-goals (Piece 2)
+
+- Frontend / mock swap (Piece 3)
+- Updating `resources.status`
+- Notifications, incidents, audit
+- 2 s trouble detail storage
+- Evaluating soft-deleted or `enabled = false` rules
+
+### Anti-goals
+
+- Opening a second firing alert for the same rule
+- Spamming a new row every tick while still bad
+- Blocking the HTTP server on a slow evaluate (keep the tick work short; log errors and continue)
+
+### Done when (Piece 2)
+
+1. Migration applied; `\d alerts` OK.
+2. Recreate enabled rule on VM resource (`cpu.max` > e.g. 50, `durationSeconds` null or 30).
+3. Stress VM → within ~30–45 s, `GET /api/alerts` shows `status: firing` with a sensible `value`.
+4. Stop stress → later tick shows that alert `resolved` (or a new list entry resolved).
+5. Docs: Piece 2 marked done; next = Piece 3.
+
+---
+
+## Later pieces (sketch)
+
+**Piece 3:** Full alerts API (ack/resolve/assign/silence) + swap `useAlerts` / alert-rules UI.
+
+**Piece 4:** Trouble window: agent stores 2 s samples while rule breached, hard cap (live connections design).
