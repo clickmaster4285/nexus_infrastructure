@@ -23,8 +23,8 @@ Incidents, audit, email/webhook stay later checklist items in [PLAN.md](../../..
 |------|------|-----------|
 | **1** | `alert_rules` table + REST CRUD | curl create/list/get/patch/delete; rule stored in DB — **done 2026-12-17** (checked on `:5000`) |
 | **2** | `alerts` table + evaluator + thin `GET /api/alerts` | high CPU on VM → firing; recover → resolved — **done 2026-12-18** |
-| **3** | Full Alerts API + frontend `useAlerts` / rules list | Alerts page shows the real firing alert |
-| **4+** | Trouble 2 s detail, incidents, audit, notify | As in PLAN.md |
+| **3** | Alerts API (ack/assign/silence) + Alerts page off mocks | Browser shows real VM alerts — design below |
+| **4+** | Alert Rules UI off mocks; trouble 2 s detail; incidents; notify | As in PLAN.md |
 
 Piece 1 detail below (done). **Piece 2** detail follows after Piece 1.
 
@@ -182,8 +182,79 @@ Checked on `:5000`: rule `cpu.max` > 50 → firing (`value` ~50.4) → resolved 
 
 ---
 
+## Piece 3 — Alerts API + Alerts page (approved 2026-12-18)
+
+**Split:** owner DIY **backend**; agent implements **frontend** after backend Done-when.
+
+### What it is
+
+Extend stored alerts so the Alerts UI statuses/actions work, expose them over REST, then swap `useAlerts` off `SAMPLE_ALERTS`. Alert Rules page stays on mocks until a later mini-piece.
+
+### Schema changes (from Piece 2)
+
+`status` becomes: `firing` | `acknowledged` | `silenced` | `resolved`.
+
+Add columns:
+
+| Column | Notes |
+|--------|--------|
+| `acknowledged_at` / `acknowledged_by` | Set on ack |
+| `assignee` | Email string or null |
+| `silenced_until` | Null unless silenced |
+| `resolved_by` | Null if evaluator resolved; email if human |
+
+**Dedupe index change:** at most one **open** alert per rule — `WHERE status IN ('firing','acknowledged','silenced')` (replace the old `status = 'firing'` unique index).
+
+`resolved_at` null iff status ≠ `resolved`.
+
+### Evaluator updates
+
+- Treat open = not resolved (find/touch/resolve the open row, not only `firing`).
+- Metric recovered → resolve open alert (any of firing/acked/silenced).
+- Still bad + open silenced + `silenced_until` in the past → set status back to `firing`, clear `silenced_until`.
+- Still bad + no open row → open as `firing` (unchanged).
+- Do **not** open a second row while one is acknowledged/silenced.
+
+### REST
+
+| Method | Path | Behavior |
+|--------|------|----------|
+| `GET` | `/api/alerts` | List newest first; include `ruleName`, `host` (resource name), ack/assignee/silence fields |
+| `POST` | `/api/alerts/{id}/acknowledge` | firing → acknowledged |
+| `POST` | `/api/alerts/{id}/resolve` | open → resolved (`resolved_by` = current user email) |
+| `POST` | `/api/alerts/{id}/assign` | body `{ "assignee": "email" \| null }` |
+| `POST` | `/api/alerts/{id}/silence` | body `{ "hours": N }` → silenced + `silenced_until` |
+
+Auth: same session cookie; actor = logged-in user email from session.
+
+**List JSON** (camelCase) — enough for the UI mapper; omit mock-only fluff (`runbook`, `eventId`, `metric`, `timeline` → frontend fills `[]` / `""`).
+
+### Frontend (agent)
+
+- `frontend/src/lib/alerts-api.ts` (like `resources-api.ts`)
+- Swap `useAlerts` `load` + actions to API; keep `UseAlertsResult` shape
+- Map API → `Alert` type with empty timeline/metric/runbook
+- `npm run typecheck` must pass
+
+### Non-goals (Piece 3)
+
+- Alert Rules page / `useAlertRules` swap
+- Timeline persistence / notes API
+- Live alert stream
+- Incidents / notifications
+
+### Done when
+
+1. Migration applied; open-alert unique index in place.
+2. Curl: list shows real alerts with host/ruleName; ack → acknowledged; silence → silenced; resolve → resolved.
+3. Stress VM → firing appears on **Alerts page** in the browser (not mocks).
+4. Ack from UI persists after reload.
+5. Docs marked; next = rules UI or Piece 4.
+
+---
+
 ## Later pieces (sketch)
 
-**Piece 3:** Full alerts API (ack/resolve/assign/silence) + swap `useAlerts` / alert-rules UI.
+**Piece 3b / later:** Alert Rules page off mocks (`useAlertRules` → `/api/alert-rules`).
 
 **Piece 4:** Trouble window: agent stores 2 s samples while rule breached, hard cap (live connections design).
