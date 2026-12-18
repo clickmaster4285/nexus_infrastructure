@@ -15,7 +15,6 @@ import {
   RULE_SEVERITIES,
   RULE_TYPES,
   TARGET_GROUPS,
-  TARGET_HOSTS,
   type AlertRule,
   type NotificationPolicy,
   type RuleCondition,
@@ -42,6 +41,8 @@ export type RuleEditorState = { mode: "create" } | { mode: "edit"; rule: AlertRu
 
 interface RuleEditorDrawerProps {
   state: RuleEditorState;
+  /** Real inventory names from `/api/resources` for the host picker. */
+  hosts?: string[];
   /** Persists the draft. `enable` = "Save & Enable", otherwise saves as-is (new rules start Disabled). */
   onSave: (draft: RuleEditorDraft, enable: boolean) => void;
   onClose: () => void;
@@ -53,9 +54,9 @@ const ENVIRONMENTS = ["production", "staging", "development"] as const;
 const fieldClass =
   "h-9 w-full rounded-lg border border-input bg-card px-3 text-[0.8125rem] text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring";
 
-const DEFAULT_CONDITION: RuleCondition = { metric: "CPU usage", operator: ">", value: 90, unit: "%", duration: "5m", evaluationInterval: "30s" };
+const DEFAULT_CONDITION: RuleCondition = { metric: "CPU max", operator: ">", value: 80, unit: "%", duration: "1m", evaluationInterval: "15s" };
 
-function defaultDraft(): RuleEditorDraft {
+function defaultDraft(hosts: string[]): RuleEditorDraft {
   return {
     name: "",
     description: "",
@@ -65,7 +66,7 @@ function defaultDraft(): RuleEditorDraft {
     condition: { ...DEFAULT_CONDITION },
     environment: "production",
     targetKind: "host",
-    target: "api-server-01",
+    target: hosts[0] ?? "",
     exclude: [],
     notifications: { channels: ["Email"], recipients: ["on-call@nexus.io"], escalationMinutes: 30, repeatInterval: "1h", respectQuietHours: true },
   };
@@ -162,10 +163,11 @@ function validate(draft: RuleEditorDraft): { basics: Record<string, string>; con
 const TABULAR = "tabular-nums";
 
 /** Right-side rule editor (35rem, full-screen on mobile), 4-step stepper with live preview. */
-export function RuleEditorDrawer({ state, onSave, onClose }: RuleEditorDrawerProps) {
+export function RuleEditorDrawer({ state, hosts = [], onSave, onClose }: RuleEditorDrawerProps) {
   const open = state !== null;
   const editingRule = state?.mode === "edit" ? state.rule : null;
-  const [draft, setDraft] = useState<RuleEditorDraft>(() => (editingRule ? draftFromRule(editingRule) : defaultDraft()));
+  const hostOptions = hosts.length > 0 ? hosts : editingRule ? [editingRule.target] : [];
+  const [draft, setDraft] = useState<RuleEditorDraft>(() => (editingRule ? draftFromRule(editingRule) : defaultDraft(hostOptions)));
   const [baseline, setBaseline] = useState(() => JSON.stringify(draft));
   const [step, setStep] = useState(0);
   const [attempted, setAttempted] = useState(false);
@@ -175,7 +177,7 @@ export function RuleEditorDrawer({ state, onSave, onClose }: RuleEditorDrawerPro
   // Re-seed when a different rule (or create mode) is opened.
   useEffect(() => {
     if (!open) return;
-    const next = editingRule ? draftFromRule(editingRule) : defaultDraft();
+    const next = editingRule ? draftFromRule(editingRule) : defaultDraft(hostOptions);
     setDraft(next);
     setBaseline(JSON.stringify(next));
     setStep(0);
@@ -183,7 +185,7 @@ export function RuleEditorDrawer({ state, onSave, onClose }: RuleEditorDrawerPro
     setDiscardOpen(false);
     drawerRef.current?.querySelector<HTMLElement>("[data-autofocus]")?.focus();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, editingRule?.id]);
+  }, [open, editingRule?.id, hosts.join("|")]);
 
   const dirty = useMemo(() => JSON.stringify(draft) !== baseline, [draft, baseline]);
   const errors = useMemo(() => validate(draft), [draft]);
@@ -421,7 +423,7 @@ export function RuleEditorDrawer({ state, onSave, onClose }: RuleEditorDrawerPro
                       key={kind}
                       type="button"
                       aria-pressed={draft.targetKind === kind}
-                      onClick={() => setDraft((current) => ({ ...current, targetKind: kind, target: kind === "host" ? TARGET_HOSTS[0] : TARGET_GROUPS[0] }))}
+                      onClick={() => setDraft((current) => ({ ...current, targetKind: kind, target: kind === "host" ? (hostOptions[0] ?? "") : TARGET_GROUPS[0] }))}
                       className={cn(
                         "h-7 rounded-md px-4 text-[0.75rem] font-semibold capitalize transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                         draft.targetKind === kind ? "bg-secondary text-foreground shadow-sm" : "text-muted-foreground hover:bg-accent",
@@ -441,10 +443,16 @@ export function RuleEditorDrawer({ state, onSave, onClose }: RuleEditorDrawerPro
                   aria-invalid={attempted && Boolean(errors.target.target)}
                   className={fieldClass}
                 >
-                  {(draft.targetKind === "host" ? TARGET_HOSTS : TARGET_GROUPS).map((target) => (
+                  {(draft.targetKind === "host" ? hostOptions : [...TARGET_GROUPS]).map((target) => (
                     <option key={target} value={target}>{target}</option>
                   ))}
                 </select>
+                {draft.targetKind === "host" && hostOptions.length === 0 && (
+                  <p className="text-[0.6875rem] text-muted-foreground">No resources yet — add a server under All Servers first.</p>
+                )}
+                {draft.targetKind === "group" && (
+                  <p className="text-[0.6875rem] text-amber-700 dark:text-amber-400">Groups are not in the API yet — pick a host to create a rule.</p>
+                )}
                 {attempted && errors.target.target && <p role="alert" className="text-[0.6875rem] font-medium text-red-600 dark:text-red-400">{errors.target.target}</p>}
               </div>
               <div className="grid gap-1">

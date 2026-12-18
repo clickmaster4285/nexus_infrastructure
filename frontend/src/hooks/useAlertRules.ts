@@ -45,6 +45,8 @@ export type RulesStatus = "loading" | "error" | "success";
 export interface UseAlertRulesResult {
   rules: AlertRule[];
   allRules: AlertRule[];
+  /** Resource names for the create/edit target picker (from `/api/resources`). */
+  resourceTargets: string[];
   status: RulesStatus;
   reload: () => void;
   toggleRule: (id: string) => void;
@@ -337,9 +339,19 @@ export function useAlertRules(filters: RuleFilters): UseAlertRulesResult {
       .sort((a, b) => severityRank[a.severity] - severityRank[b.severity] || a.name.localeCompare(b.name));
   }, [allRules, filters]);
 
+  const resourceTargets = useMemo(
+    () =>
+      [...resources]
+        .map((r) => r.name || r.hostname)
+        .filter(Boolean)
+        .sort((a, b) => a.localeCompare(b)),
+    [resources],
+  );
+
   return {
     rules,
     allRules,
+    resourceTargets,
     status,
     reload: load,
     toggleRule,

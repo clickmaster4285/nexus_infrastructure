@@ -60,7 +60,7 @@ export function AlertRulesDashboard() {
     toastTimer.current = window.setTimeout(() => setToast(""), 3200);
   }, []);
 
-  const { rules, allRules, status, reload, toggleRule, setRulesEnabled, muteRules, unmuteRule, deleteRules, duplicateRule, createRule, updateRule } = useAlertRules(filters);
+  const { rules, allRules, resourceTargets, status, reload, toggleRule, setRulesEnabled, muteRules, unmuteRule, deleteRules, duplicateRule, createRule, updateRule } = useAlertRules(filters);
   const isLoading = status === "loading";
   const isError = status === "error";
 
@@ -380,7 +380,7 @@ export function AlertRulesDashboard() {
         </>
       )}
 
-      <RuleEditorDrawer state={editorState} onSave={applyEditorSave} onClose={() => setEditorState(null)} />
+      <RuleEditorDrawer state={editorState} hosts={resourceTargets} onSave={applyEditorSave} onClose={() => setEditorState(null)} />
       <RuleDetailDrawer
         rule={detailRule}
         onClose={() => setDetailId(null)}

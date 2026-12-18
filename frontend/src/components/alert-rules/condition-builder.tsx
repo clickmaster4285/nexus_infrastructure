@@ -3,28 +3,14 @@
 import type { RuleCondition, RuleType } from "@/mocks/alertRules";
 import { cn } from "@/lib/utils";
 
+/** Labels that map to `/api/alert-rules` metricName allowlist. */
 export const RULE_METRICS = [
   "CPU usage",
+  "CPU max",
   "Memory usage",
-  "Disk free",
-  "Uptime",
-  "API latency (p95)",
-  "Error rate",
-  "5xx rate",
-  "Request rate",
-  "Replication lag",
-  "Queue depth",
-  "DB connections",
-  "Cache hit ratio",
-  "Evictions",
-  "IO wait",
-  "Table bloat",
-  "Job failures",
-  "Failing checks",
-  "SSL certificate expires in",
-  "NotReady nodes",
-  "Disk pressure",
-  "Client rate",
+  "Disk usage",
+  "Net in",
+  "Net out",
 ] as const;
 
 const OPERATORS = [">", "<", "="] as const;
