@@ -138,7 +138,7 @@ A background loop in the **same** API process loads enabled rules, reads the lat
 
 - Started from `main` as a goroutine (with context cancel on process exit).
 - Tick every **15 s** (same ballpark as stored samples; optional env later).
-- Each tick: `ListEnabledAlertRules` → for each rule, latest point for `(resource_id, metric_name, device='')` from `metric_points` (only points newer than ~15 minutes, same idea as `LatestMetrics`).
+- Each tick: `ListEnabledAlertRules` → for each rule, latest point for `(resource_id, metric_name)` from `metric_points` (only points newer than ~15 minutes). `device=''` means any device: prefer an empty-device series (cpu/mem), else the **highest** value among labeled series (disk mounts / net ifaces) — fixed 2026-12-18 so `disk.used_pct` / `net.*` rules can fire.
 - Condition v1: `value > threshold` only (`operator` is always `>` today).
 - **`duration_seconds`:**
   - `NULL` → open on first bad tick.

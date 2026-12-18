@@ -53,11 +53,19 @@ ORDER BY name, device, time DESC;
 
 -- name: LatestMetricValue :one
 -- Newest point for one series in the last 15 minutes (evaluator).
+-- device = '' means "any device": prefer an exact empty-device series (cpu/mem),
+-- otherwise the highest value among labeled series (disk mounts / net ifaces).
 SELECT value, time
 FROM metric_points
 WHERE resource_id = $1
   AND name = $2
-  AND device = $3
   AND time > now() - interval '15 minutes'
-ORDER BY time DESC
+  AND (
+    device = sqlc.arg(device)::text
+    OR sqlc.arg(device)::text = ''
+  )
+ORDER BY
+  CASE WHEN device = sqlc.arg(device)::text THEN 0 ELSE 1 END,
+  value DESC,
+  time DESC
 LIMIT 1;

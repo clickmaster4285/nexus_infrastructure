@@ -50,9 +50,15 @@ SELECT value, time
 FROM metric_points
 WHERE resource_id = $1
   AND name = $2
-  AND device = $3
   AND time > now() - interval '15 minutes'
-ORDER BY time DESC
+  AND (
+    device = $3::text
+    OR $3::text = ''
+  )
+ORDER BY
+  CASE WHEN device = $3::text THEN 0 ELSE 1 END,
+  value DESC,
+  time DESC
 LIMIT 1
 `
 
@@ -68,6 +74,8 @@ type LatestMetricValueRow struct {
 }
 
 // Newest point for one series in the last 15 minutes (evaluator).
+// device = ” means "any device": prefer an exact empty-device series (cpu/mem),
+// otherwise the highest value among labeled series (disk mounts / net ifaces).
 func (q *Queries) LatestMetricValue(ctx context.Context, arg LatestMetricValueParams) (LatestMetricValueRow, error) {
 	row := q.db.QueryRow(ctx, latestMetricValue, arg.ResourceID, arg.Name, arg.Device)
 	var i LatestMetricValueRow
