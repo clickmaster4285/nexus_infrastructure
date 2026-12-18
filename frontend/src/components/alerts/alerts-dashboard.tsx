@@ -187,7 +187,6 @@ export function AlertsDashboard() {
         breadcrumbs={["Operations", "Alerts"]}
         title="Alerts"
         subtitle="Active alerts with routing, acknowledgement and escalation"
-        demo
         lastUpdated={formattedUpdated}
         onRefresh={() => { reload(); setLastUpdated(new Date()); }}
         actions={

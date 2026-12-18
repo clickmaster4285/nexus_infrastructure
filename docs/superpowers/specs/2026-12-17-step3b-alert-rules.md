@@ -23,7 +23,7 @@ Incidents, audit, email/webhook stay later checklist items in [PLAN.md](../../..
 |------|------|-----------|
 | **1** | `alert_rules` table + REST CRUD | curl create/list/get/patch/delete; rule stored in DB — **done 2026-12-17** (checked on `:5000`) |
 | **2** | `alerts` table + evaluator + thin `GET /api/alerts` | high CPU on VM → firing; recover → resolved — **done 2026-12-18** |
-| **3** | Alerts API (ack/assign/silence) + Alerts page off mocks | Browser shows real VM alerts — design below |
+| **3** | Alerts API (ack/assign/silence) + Alerts page off mocks | Browser shows real VM alerts — **done 2026-12-18** |
 | **4+** | Alert Rules UI off mocks; trouble 2 s detail; incidents; notify | As in PLAN.md |
 
 Piece 1 detail below (done). **Piece 2** detail follows after Piece 1.
@@ -243,13 +243,15 @@ Auth: same session cookie; actor = logged-in user email from session.
 - Live alert stream
 - Incidents / notifications
 
-### Done when
+### Done when — ✅ 2026-12-18
 
 1. Migration applied; open-alert unique index in place.
 2. Curl: list shows real alerts with host/ruleName; ack → acknowledged; silence → silenced; resolve → resolved.
 3. Stress VM → firing appears on **Alerts page** in the browser (not mocks).
 4. Ack from UI persists after reload.
 5. Docs marked; next = rules UI or Piece 4.
+
+Browser check: Alerts shows TESTING SERVER / VM CPU max high (resolved count matches API). Alert Rules page still mock (25 rules) — out of Piece 3 scope.
 
 ---
 

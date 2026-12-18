@@ -2,7 +2,15 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { ALERT_ASSIGNEES, SAMPLE_ALERTS, type Alert, type AlertSeverity, type AlertStatus, type AlertTimelineEntry } from "@/mocks/alerts";
+import {
+  acknowledgeAlert,
+  assignAlert,
+  listAlerts,
+  resolveAlert,
+  silenceAlert,
+  type ApiAlert,
+} from "@/lib/alerts-api";
+import { ALERT_ASSIGNEES, type Alert, type AlertSeverity, type AlertStatus, type AlertTimelineEntry } from "@/mocks/alerts";
 
 export type AlertsStatus = "loading" | "error" | "success";
 
@@ -26,16 +34,16 @@ const RANGE_MS: Record<AlertRangeKey, number> = {
   "7d": 7 * 24 * 60 * 60 * 1000,
 };
 
-/** Actor used for mock acknowledgement/assignment actions. */
+/** Shown in local-only timeline notes until a notes API exists. */
 export const CURRENT_USER = "you@nexus.io";
 
 export interface UseAlertsResult {
   /** Alerts matching the filters, newest first. */
   alerts: Alert[];
-  /** Unfiltered sample — KPIs/trends/tab counts derive from this. */
+  /** Unfiltered list — KPIs/trends/tab counts derive from this. */
   allAlerts: Alert[];
   status: AlertsStatus;
-  /** Re-runs the mock fetch (used by the error state's Retry button). */
+  /** Re-runs the fetch (used by the error state's Retry button). */
   reload: () => void;
   acknowledge: (ids: string[]) => void;
   resolve: (ids: string[]) => void;
@@ -44,20 +52,67 @@ export interface UseAlertsResult {
   addNote: (id: string, note: string) => void;
 }
 
+function unitForMetric(name: string): string {
+  if (name.endsWith("_pct") || name === "cpu.max") return "%";
+  if (name.endsWith("_bps")) return "bps";
+  return "";
+}
+
+function mapApiAlert(a: ApiAlert): Alert {
+  const epochMs = Date.parse(a.openedAt) || Date.now();
+  const unit = unitForMetric(a.metricName);
+  const valueLabel = unit === "%" ? `${a.value.toFixed(1)}${unit}` : String(a.value);
+  const thresholdLabel = unit === "%" ? `${a.threshold}${unit}` : String(a.threshold);
+  return {
+    id: a.id,
+    name: a.ruleName || a.metricName,
+    message: `${a.metricName} is ${valueLabel} (threshold ${thresholdLabel})`,
+    severity: a.severity,
+    status: a.status,
+    host: a.host || a.resourceId,
+    service: a.metricName,
+    source: "agent",
+    ruleId: a.ruleId,
+    ruleName: a.ruleName || a.metricName,
+    threshold: a.threshold,
+    unit,
+    triggeredAt: a.openedAt,
+    epochMs,
+    acknowledgedAt: a.acknowledgedAt,
+    acknowledgedBy: a.acknowledgedBy || null,
+    assignee: a.assignee || null,
+    silencedUntil: a.silencedUntil,
+    resolvedAt: a.resolvedAt,
+    resolvedBy: a.resolvedBy || null,
+    occurrences: 1,
+    eventId: "",
+    runbook: "",
+    metric: [],
+    timeline: [
+      {
+        id: `tl-${a.id}-triggered`,
+        at: a.openedAt,
+        epochMs,
+        kind: "triggered",
+        label: "Triggered",
+        detail: a.ruleName || a.metricName,
+        user: null,
+      },
+    ],
+  };
+}
+
 function entry(kind: AlertTimelineEntry["kind"], label: string, detail?: string, user?: string | null): AlertTimelineEntry {
   const now = Date.now();
   return { id: `tl-${now}-${Math.random().toString(36).slice(2, 7)}`, at: new Date(now).toISOString(), epochMs: now, kind, label, detail, user: user ?? null };
 }
 
 /**
- * Mock async fetch for the Alerts page with a 200-400ms delay and
- * loading/error/success states. Swap the body of `load` for a real
- * `fetch("/api/alerts")` later — the signature stays the same. Actions
- * mutate the local mock state and append timeline entries so the
- * drawer reflects them immediately.
+ * Alerts page data from `GET /api/alerts`. Return shape matches the old mock
+ * hook so the dashboard stays unchanged. Mock-only fields (runbook, metric
+ * sparkline, rich timeline) stay empty/minimal until later pieces.
  *
- * Error state is reachable via `?alertsError=1` in the URL (first attempt
- * fails, Retry succeeds) so it can be exercised without touching the network.
+ * Error state: `?alertsError=1` forces the first load to fail (Retry works).
  */
 export function useAlerts(filters: AlertsFilters): UseAlertsResult {
   const [allAlerts, setAllAlerts] = useState<Alert[]>([]);
@@ -65,76 +120,68 @@ export function useAlerts(filters: AlertsFilters): UseAlertsResult {
   const attemptRef = useRef(0);
 
   const load = useCallback(() => {
+    let cancelled = false;
     setStatus("loading");
     const attempt = attemptRef.current;
     attemptRef.current += 1;
-    const delay = 200 + Math.random() * 200;
-    const timer = window.setTimeout(() => {
-      const forcedError = typeof window !== "undefined" && window.location.search.includes("alertsError=1");
-      if (forcedError && attempt === 0) {
+
+    const forcedError = typeof window !== "undefined" && window.location.search.includes("alertsError=1");
+    if (forcedError && attempt === 0) {
+      setAllAlerts([]);
+      setStatus("error");
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    void listAlerts()
+      .then((rows) => {
+        if (cancelled) return;
+        setAllAlerts(rows.map(mapApiAlert));
+        setStatus("success");
+      })
+      .catch(() => {
+        if (cancelled) return;
         setAllAlerts([]);
         setStatus("error");
-        return;
-      }
-      // Clone so every consumer mutates their own array, like a real fetch.
-      setAllAlerts(SAMPLE_ALERTS.map((alert) => ({ ...alert, timeline: [...alert.timeline] })));
-      setStatus("success");
-    }, delay);
-    return () => window.clearTimeout(timer);
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => load(), [load]);
 
-  const patchAlerts = useCallback(
-    (ids: string[], patch: Partial<Alert> | ((alert: Alert) => Partial<Alert> | null) | null, entries: Array<{ id: string; entry: AlertTimelineEntry }>) => {
-      setAllAlerts((current) =>
-        current.map((alert) => {
-          if (!ids.includes(alert.id)) return alert;
-          const partial = typeof patch === "function" ? patch(alert) : patch;
-          if (!partial) return alert;
-          const newEntries = entries.filter((item) => item.id === alert.id).map((item) => item.entry);
-          return { ...alert, ...partial, timeline: [...alert.timeline, ...newEntries] };
-        }),
-      );
-    },
-    [],
-  );
+  const runAction = useCallback(async (ids: string[], action: (id: string) => Promise<unknown>) => {
+    await Promise.all(ids.map((id) => action(id)));
+    load();
+  }, [load]);
 
   const acknowledge = useCallback((ids: string[]) => {
-    patchAlerts(
-      ids,
-      (alert) => (alert.status === "firing" ? { status: "acknowledged" as AlertStatus, acknowledgedAt: new Date().toISOString(), acknowledgedBy: CURRENT_USER } : null),
-      ids.map((id) => ({ id, entry: entry("acknowledged", "Acknowledged", undefined, CURRENT_USER) })),
-    );
-  }, [patchAlerts]);
+    void runAction(ids, acknowledgeAlert);
+  }, [runAction]);
 
   const resolve = useCallback((ids: string[]) => {
-    patchAlerts(
-      ids,
-      (alert) => (alert.status !== "resolved" ? { status: "resolved" as AlertStatus, resolvedAt: new Date().toISOString(), resolvedBy: CURRENT_USER, silencedUntil: null } : null),
-      ids.map((id) => ({ id, entry: entry("resolved", "Resolved", undefined, CURRENT_USER) })),
-    );
-  }, [patchAlerts]);
+    void runAction(ids, resolveAlert);
+  }, [runAction]);
 
   const assign = useCallback((ids: string[], user: string | null) => {
-    patchAlerts(
-      ids,
-      { assignee: user },
-      ids.map((id) => ({ id, entry: entry("assigned", user ? "Assigned" : "Unassigned", user ? `Owner ${user}` : undefined, CURRENT_USER) })),
-    );
-  }, [patchAlerts]);
+    void runAction(ids, (id) => assignAlert(id, user));
+  }, [runAction]);
 
   const silence = useCallback((ids: string[], hours: number) => {
-    patchAlerts(
-      ids,
-      { status: "silenced" as AlertStatus, silencedUntil: new Date(Date.now() + hours * 60 * 60 * 1000).toISOString() },
-      ids.map((id) => ({ id, entry: entry("silenced", `Silenced for ${hours}h`, undefined, CURRENT_USER) })),
-    );
-  }, [patchAlerts]);
+    void runAction(ids, (id) => silenceAlert(id, hours));
+  }, [runAction]);
 
   const addNote = useCallback((id: string, note: string) => {
-    patchAlerts([id], {}, [{ id, entry: entry("note", "Note added", note, CURRENT_USER) }]);
-  }, [patchAlerts]);
+    // No notes API yet — keep a local timeline entry for the drawer.
+    setAllAlerts((current) =>
+      current.map((alert) =>
+        alert.id === id ? { ...alert, timeline: [...alert.timeline, entry("note", "Note added", note, CURRENT_USER)] } : alert,
+      ),
+    );
+  }, []);
 
   const alerts = useMemo(() => {
     const tokens = filters.query.toLowerCase().split(/\s+/).filter(Boolean);

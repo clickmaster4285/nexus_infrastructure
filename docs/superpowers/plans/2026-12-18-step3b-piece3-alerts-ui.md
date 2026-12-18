@@ -18,13 +18,13 @@
 
 | # | Task | Owner | Done when |
 |---|------|-------|-----------|
-| 1 | Migration: statuses + columns + open unique index | You | goose up |
-| 2 | sqlc queries regenerate | You | generate OK |
-| 3 | Evaluator uses open alerts + silence expiry | You | build OK |
-| 4 | List shape + acknowledge/resolve/assign/silence routes | You | curl OK |
-| 5 | Curl Done-when | You | ack/silence/resolve persist |
-| 6 | Frontend `useAlerts` → API | Agent | typecheck + browser |
-| 7 | Docs / commit sms | Both | Piece 3 marked |
+| 1 | Migration: statuses + columns + open unique index | You | goose up — **done** |
+| 2 | sqlc queries regenerate | You | generate OK — **done** |
+| 3 | Evaluator uses open alerts + silence expiry | You | build OK — **done** |
+| 4 | List shape + acknowledge/resolve/assign/silence routes | You | curl OK — **done** |
+| 5 | Curl Done-when | You | ack/silence/resolve persist — **done 2026-12-18** |
+| 6 | Frontend `useAlerts` → API | Agent | typecheck + browser OK — **done 2026-12-18** |
+| 7 | Docs / commit sms | Both | Piece 3 marked — **done 2026-12-18** |
 
 ---
 
