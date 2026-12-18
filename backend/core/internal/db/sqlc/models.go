@@ -23,17 +23,22 @@ type Agent struct {
 }
 
 type Alert struct {
-	ID         pgtype.UUID        `json:"id"`
-	RuleID     pgtype.UUID        `json:"rule_id"`
-	ResourceID pgtype.UUID        `json:"resource_id"`
-	Status     string             `json:"status"`
-	Severity   string             `json:"severity"`
-	MetricName string             `json:"metric_name"`
-	Threshold  float64            `json:"threshold"`
-	Value      float64            `json:"value"`
-	OpenedAt   pgtype.Timestamptz `json:"opened_at"`
-	ResolvedAt pgtype.Timestamptz `json:"resolved_at"`
-	UpdatedAt  pgtype.Timestamptz `json:"updated_at"`
+	ID             pgtype.UUID        `json:"id"`
+	RuleID         pgtype.UUID        `json:"rule_id"`
+	ResourceID     pgtype.UUID        `json:"resource_id"`
+	Status         string             `json:"status"`
+	Severity       string             `json:"severity"`
+	MetricName     string             `json:"metric_name"`
+	Threshold      float64            `json:"threshold"`
+	Value          float64            `json:"value"`
+	OpenedAt       pgtype.Timestamptz `json:"opened_at"`
+	ResolvedAt     pgtype.Timestamptz `json:"resolved_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+	AcknowledgedAt pgtype.Timestamptz `json:"acknowledged_at"`
+	AcknowledgedBy string             `json:"acknowledged_by"`
+	Assignee       string             `json:"assignee"`
+	SilencedUntil  pgtype.Timestamptz `json:"silenced_until"`
+	ResolvedBy     string             `json:"resolved_by"`
 }
 
 type AlertRule struct {

@@ -57,7 +57,7 @@ func evaluateRule(ctx context.Context, q *sqlc.Queries, rule sqlc.AlertRule, mu 
 	})
 	if err != nil {
 		if err == pgx.ErrNoRows {
-			return nil // no recent point — leave firing alone
+			return nil // no recent point — leave open alert alone
 		}
 		return err
 	}
@@ -92,9 +92,17 @@ func evaluateRule(ctx context.Context, q *sqlc.Queries, rule sqlc.AlertRule, mu 
 }
 
 func maybeOpenOrTouch(ctx context.Context, q *sqlc.Queries, rule sqlc.AlertRule, value float64) error {
-	existing, err := q.GetFiringAlertByRule(ctx, rule.ID)
+	existing, err := q.GetOpenAlertByRule(ctx, rule.ID)
 	if err == nil {
-		_, err = q.TouchFiringAlert(ctx, sqlc.TouchFiringAlertParams{
+		// Silence expired while still bad → back to firing.
+		if existing.Status == "silenced" && existing.SilencedUntil.Valid && time.Now().After(existing.SilencedUntil.Time) {
+			_, err = q.UnsilenceToFiring(ctx, sqlc.UnsilenceToFiringParams{
+				ID:    existing.ID,
+				Value: value,
+			})
+			return err
+		}
+		_, err = q.TouchOpenAlert(ctx, sqlc.TouchOpenAlertParams{
 			ID:    existing.ID,
 			Value: value,
 		})
@@ -115,13 +123,14 @@ func maybeOpenOrTouch(ctx context.Context, q *sqlc.Queries, rule sqlc.AlertRule,
 }
 
 func maybeResolve(ctx context.Context, q *sqlc.Queries, rule sqlc.AlertRule, value float64) error {
-	existing, err := q.GetFiringAlertByRule(ctx, rule.ID)
+	existing, err := q.GetOpenAlertByRule(ctx, rule.ID)
 	if err != nil {
 		if err == pgx.ErrNoRows {
 			return nil
 		}
 		return err
 	}
+	// ResolvedBy left invalid → SQL COALESCE keeps existing resolved_by ("").
 	_, err = q.ResolveAlert(ctx, sqlc.ResolveAlertParams{
 		ID:    existing.ID,
 		Value: value,

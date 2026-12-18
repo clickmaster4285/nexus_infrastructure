@@ -11,13 +11,23 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const getFiringAlertByRule = `-- name: GetFiringAlertByRule :one
-SELECT id, rule_id, resource_id, status, severity, metric_name, threshold, value, opened_at, resolved_at, updated_at FROM alerts
-WHERE rule_id = $1 AND status = 'firing'
+const acknowledgeAlert = `-- name: AcknowledgeAlert :one
+UPDATE alerts SET
+    status = 'acknowledged',
+    acknowledged_at = now(),
+    acknowledged_by = $2,
+    updated_at = now()
+WHERE id = $1 AND status = 'firing'
+RETURNING id, rule_id, resource_id, status, severity, metric_name, threshold, value, opened_at, resolved_at, updated_at, acknowledged_at, acknowledged_by, assignee, silenced_until, resolved_by
 `
 
-func (q *Queries) GetFiringAlertByRule(ctx context.Context, ruleID pgtype.UUID) (Alert, error) {
-	row := q.db.QueryRow(ctx, getFiringAlertByRule, ruleID)
+type AcknowledgeAlertParams struct {
+	ID             pgtype.UUID `json:"id"`
+	AcknowledgedBy string      `json:"acknowledged_by"`
+}
+
+func (q *Queries) AcknowledgeAlert(ctx context.Context, arg AcknowledgeAlertParams) (Alert, error) {
+	row := q.db.QueryRow(ctx, acknowledgeAlert, arg.ID, arg.AcknowledgedBy)
 	var i Alert
 	err := row.Scan(
 		&i.ID,
@@ -31,24 +41,152 @@ func (q *Queries) GetFiringAlertByRule(ctx context.Context, ruleID pgtype.UUID) 
 		&i.OpenedAt,
 		&i.ResolvedAt,
 		&i.UpdatedAt,
+		&i.AcknowledgedAt,
+		&i.AcknowledgedBy,
+		&i.Assignee,
+		&i.SilencedUntil,
+		&i.ResolvedBy,
 	)
 	return i, err
 }
 
-const listAlerts = `-- name: ListAlerts :many
-SELECT id, rule_id, resource_id, status, severity, metric_name, threshold, value, opened_at, resolved_at, updated_at FROM alerts
-ORDER BY opened_at DESC
+const assignAlert = `-- name: AssignAlert :one
+UPDATE alerts SET
+    assignee = $2,
+    updated_at = now()
+WHERE id = $1 AND status IN ('firing', 'acknowledged', 'silenced')
+RETURNING id, rule_id, resource_id, status, severity, metric_name, threshold, value, opened_at, resolved_at, updated_at, acknowledged_at, acknowledged_by, assignee, silenced_until, resolved_by
 `
 
-func (q *Queries) ListAlerts(ctx context.Context) ([]Alert, error) {
-	rows, err := q.db.Query(ctx, listAlerts)
+type AssignAlertParams struct {
+	ID       pgtype.UUID `json:"id"`
+	Assignee string      `json:"assignee"`
+}
+
+func (q *Queries) AssignAlert(ctx context.Context, arg AssignAlertParams) (Alert, error) {
+	row := q.db.QueryRow(ctx, assignAlert, arg.ID, arg.Assignee)
+	var i Alert
+	err := row.Scan(
+		&i.ID,
+		&i.RuleID,
+		&i.ResourceID,
+		&i.Status,
+		&i.Severity,
+		&i.MetricName,
+		&i.Threshold,
+		&i.Value,
+		&i.OpenedAt,
+		&i.ResolvedAt,
+		&i.UpdatedAt,
+		&i.AcknowledgedAt,
+		&i.AcknowledgedBy,
+		&i.Assignee,
+		&i.SilencedUntil,
+		&i.ResolvedBy,
+	)
+	return i, err
+}
+
+const getAlert = `-- name: GetAlert :one
+SELECT id, rule_id, resource_id, status, severity, metric_name, threshold, value, opened_at, resolved_at, updated_at, acknowledged_at, acknowledged_by, assignee, silenced_until, resolved_by FROM alerts
+WHERE id = $1
+`
+
+func (q *Queries) GetAlert(ctx context.Context, id pgtype.UUID) (Alert, error) {
+	row := q.db.QueryRow(ctx, getAlert, id)
+	var i Alert
+	err := row.Scan(
+		&i.ID,
+		&i.RuleID,
+		&i.ResourceID,
+		&i.Status,
+		&i.Severity,
+		&i.MetricName,
+		&i.Threshold,
+		&i.Value,
+		&i.OpenedAt,
+		&i.ResolvedAt,
+		&i.UpdatedAt,
+		&i.AcknowledgedAt,
+		&i.AcknowledgedBy,
+		&i.Assignee,
+		&i.SilencedUntil,
+		&i.ResolvedBy,
+	)
+	return i, err
+}
+
+const getOpenAlertByRule = `-- name: GetOpenAlertByRule :one
+SELECT id, rule_id, resource_id, status, severity, metric_name, threshold, value, opened_at, resolved_at, updated_at, acknowledged_at, acknowledged_by, assignee, silenced_until, resolved_by FROM alerts
+WHERE rule_id = $1 AND status IN ('firing', 'acknowledged', 'silenced')
+`
+
+func (q *Queries) GetOpenAlertByRule(ctx context.Context, ruleID pgtype.UUID) (Alert, error) {
+	row := q.db.QueryRow(ctx, getOpenAlertByRule, ruleID)
+	var i Alert
+	err := row.Scan(
+		&i.ID,
+		&i.RuleID,
+		&i.ResourceID,
+		&i.Status,
+		&i.Severity,
+		&i.MetricName,
+		&i.Threshold,
+		&i.Value,
+		&i.OpenedAt,
+		&i.ResolvedAt,
+		&i.UpdatedAt,
+		&i.AcknowledgedAt,
+		&i.AcknowledgedBy,
+		&i.Assignee,
+		&i.SilencedUntil,
+		&i.ResolvedBy,
+	)
+	return i, err
+}
+
+const listAlertsWithNames = `-- name: ListAlertsWithNames :many
+SELECT a.id, a.rule_id, a.resource_id, a.status, a.severity, a.metric_name,
+       a.threshold, a.value, a.opened_at, a.resolved_at, a.updated_at,
+       a.acknowledged_at, a.acknowledged_by, a.assignee, a.silenced_until, a.resolved_by,
+       r.name AS rule_name,
+       res.name AS host_name
+FROM alerts a
+JOIN alert_rules r ON r.id = a.rule_id
+JOIN resources res ON res.id = a.resource_id
+ORDER BY a.opened_at DESC
+`
+
+type ListAlertsWithNamesRow struct {
+	ID             pgtype.UUID        `json:"id"`
+	RuleID         pgtype.UUID        `json:"rule_id"`
+	ResourceID     pgtype.UUID        `json:"resource_id"`
+	Status         string             `json:"status"`
+	Severity       string             `json:"severity"`
+	MetricName     string             `json:"metric_name"`
+	Threshold      float64            `json:"threshold"`
+	Value          float64            `json:"value"`
+	OpenedAt       pgtype.Timestamptz `json:"opened_at"`
+	ResolvedAt     pgtype.Timestamptz `json:"resolved_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+	AcknowledgedAt pgtype.Timestamptz `json:"acknowledged_at"`
+	AcknowledgedBy string             `json:"acknowledged_by"`
+	Assignee       string             `json:"assignee"`
+	SilencedUntil  pgtype.Timestamptz `json:"silenced_until"`
+	ResolvedBy     string             `json:"resolved_by"`
+	RuleName       string             `json:"rule_name"`
+	HostName       string             `json:"host_name"`
+}
+
+func (q *Queries) ListAlertsWithNames(ctx context.Context) ([]ListAlertsWithNamesRow, error) {
+	rows, err := q.db.Query(ctx, listAlertsWithNames)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []Alert
+	var items []ListAlertsWithNamesRow
 	for rows.Next() {
-		var i Alert
+		var i ListAlertsWithNamesRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.RuleID,
@@ -61,6 +199,13 @@ func (q *Queries) ListAlerts(ctx context.Context) ([]Alert, error) {
 			&i.OpenedAt,
 			&i.ResolvedAt,
 			&i.UpdatedAt,
+			&i.AcknowledgedAt,
+			&i.AcknowledgedBy,
+			&i.Assignee,
+			&i.SilencedUntil,
+			&i.ResolvedBy,
+			&i.RuleName,
+			&i.HostName,
 		); err != nil {
 			return nil, err
 		}
@@ -78,7 +223,7 @@ INSERT INTO alerts (
 ) VALUES (
     $1, $2, 'firing', $3, $4, $5, $6, now(), now()
 )
-RETURNING id, rule_id, resource_id, status, severity, metric_name, threshold, value, opened_at, resolved_at, updated_at
+RETURNING id, rule_id, resource_id, status, severity, metric_name, threshold, value, opened_at, resolved_at, updated_at, acknowledged_at, acknowledged_by, assignee, silenced_until, resolved_by
 `
 
 type OpenAlertParams struct {
@@ -112,6 +257,11 @@ func (q *Queries) OpenAlert(ctx context.Context, arg OpenAlertParams) (Alert, er
 		&i.OpenedAt,
 		&i.ResolvedAt,
 		&i.UpdatedAt,
+		&i.AcknowledgedAt,
+		&i.AcknowledgedBy,
+		&i.Assignee,
+		&i.SilencedUntil,
+		&i.ResolvedBy,
 	)
 	return i, err
 }
@@ -121,18 +271,21 @@ UPDATE alerts SET
     status = 'resolved',
     value = $2,
     resolved_at = now(),
+    resolved_by = COALESCE($3, resolved_by),
+    silenced_until = NULL,
     updated_at = now()
-WHERE id = $1 AND status = 'firing'
-RETURNING id, rule_id, resource_id, status, severity, metric_name, threshold, value, opened_at, resolved_at, updated_at
+WHERE id = $1 AND status IN ('firing', 'acknowledged', 'silenced')
+RETURNING id, rule_id, resource_id, status, severity, metric_name, threshold, value, opened_at, resolved_at, updated_at, acknowledged_at, acknowledged_by, assignee, silenced_until, resolved_by
 `
 
 type ResolveAlertParams struct {
-	ID    pgtype.UUID `json:"id"`
-	Value float64     `json:"value"`
+	ID         pgtype.UUID `json:"id"`
+	Value      float64     `json:"value"`
+	ResolvedBy pgtype.Text `json:"resolved_by"`
 }
 
 func (q *Queries) ResolveAlert(ctx context.Context, arg ResolveAlertParams) (Alert, error) {
-	row := q.db.QueryRow(ctx, resolveAlert, arg.ID, arg.Value)
+	row := q.db.QueryRow(ctx, resolveAlert, arg.ID, arg.Value, arg.ResolvedBy)
 	var i Alert
 	err := row.Scan(
 		&i.ID,
@@ -146,25 +299,31 @@ func (q *Queries) ResolveAlert(ctx context.Context, arg ResolveAlertParams) (Ale
 		&i.OpenedAt,
 		&i.ResolvedAt,
 		&i.UpdatedAt,
+		&i.AcknowledgedAt,
+		&i.AcknowledgedBy,
+		&i.Assignee,
+		&i.SilencedUntil,
+		&i.ResolvedBy,
 	)
 	return i, err
 }
 
-const touchFiringAlert = `-- name: TouchFiringAlert :one
+const silenceAlert = `-- name: SilenceAlert :one
 UPDATE alerts SET
-    value = $2,
+    status = 'silenced',
+    silenced_until = $2,
     updated_at = now()
-WHERE id = $1 AND status = 'firing'
-RETURNING id, rule_id, resource_id, status, severity, metric_name, threshold, value, opened_at, resolved_at, updated_at
+WHERE id = $1 AND status IN ('firing', 'acknowledged', 'silenced')
+RETURNING id, rule_id, resource_id, status, severity, metric_name, threshold, value, opened_at, resolved_at, updated_at, acknowledged_at, acknowledged_by, assignee, silenced_until, resolved_by
 `
 
-type TouchFiringAlertParams struct {
-	ID    pgtype.UUID `json:"id"`
-	Value float64     `json:"value"`
+type SilenceAlertParams struct {
+	ID            pgtype.UUID        `json:"id"`
+	SilencedUntil pgtype.Timestamptz `json:"silenced_until"`
 }
 
-func (q *Queries) TouchFiringAlert(ctx context.Context, arg TouchFiringAlertParams) (Alert, error) {
-	row := q.db.QueryRow(ctx, touchFiringAlert, arg.ID, arg.Value)
+func (q *Queries) SilenceAlert(ctx context.Context, arg SilenceAlertParams) (Alert, error) {
+	row := q.db.QueryRow(ctx, silenceAlert, arg.ID, arg.SilencedUntil)
 	var i Alert
 	err := row.Scan(
 		&i.ID,
@@ -178,6 +337,87 @@ func (q *Queries) TouchFiringAlert(ctx context.Context, arg TouchFiringAlertPara
 		&i.OpenedAt,
 		&i.ResolvedAt,
 		&i.UpdatedAt,
+		&i.AcknowledgedAt,
+		&i.AcknowledgedBy,
+		&i.Assignee,
+		&i.SilencedUntil,
+		&i.ResolvedBy,
+	)
+	return i, err
+}
+
+const touchOpenAlert = `-- name: TouchOpenAlert :one
+UPDATE alerts SET
+    value = $2,
+    updated_at = now()
+WHERE id = $1 AND status IN ('firing', 'acknowledged', 'silenced')
+RETURNING id, rule_id, resource_id, status, severity, metric_name, threshold, value, opened_at, resolved_at, updated_at, acknowledged_at, acknowledged_by, assignee, silenced_until, resolved_by
+`
+
+type TouchOpenAlertParams struct {
+	ID    pgtype.UUID `json:"id"`
+	Value float64     `json:"value"`
+}
+
+func (q *Queries) TouchOpenAlert(ctx context.Context, arg TouchOpenAlertParams) (Alert, error) {
+	row := q.db.QueryRow(ctx, touchOpenAlert, arg.ID, arg.Value)
+	var i Alert
+	err := row.Scan(
+		&i.ID,
+		&i.RuleID,
+		&i.ResourceID,
+		&i.Status,
+		&i.Severity,
+		&i.MetricName,
+		&i.Threshold,
+		&i.Value,
+		&i.OpenedAt,
+		&i.ResolvedAt,
+		&i.UpdatedAt,
+		&i.AcknowledgedAt,
+		&i.AcknowledgedBy,
+		&i.Assignee,
+		&i.SilencedUntil,
+		&i.ResolvedBy,
+	)
+	return i, err
+}
+
+const unsilenceToFiring = `-- name: UnsilenceToFiring :one
+UPDATE alerts SET
+    status = 'firing',
+    silenced_until = NULL,
+    value = $2,
+    updated_at = now()
+WHERE id = $1 AND status = 'silenced'
+RETURNING id, rule_id, resource_id, status, severity, metric_name, threshold, value, opened_at, resolved_at, updated_at, acknowledged_at, acknowledged_by, assignee, silenced_until, resolved_by
+`
+
+type UnsilenceToFiringParams struct {
+	ID    pgtype.UUID `json:"id"`
+	Value float64     `json:"value"`
+}
+
+func (q *Queries) UnsilenceToFiring(ctx context.Context, arg UnsilenceToFiringParams) (Alert, error) {
+	row := q.db.QueryRow(ctx, unsilenceToFiring, arg.ID, arg.Value)
+	var i Alert
+	err := row.Scan(
+		&i.ID,
+		&i.RuleID,
+		&i.ResourceID,
+		&i.Status,
+		&i.Severity,
+		&i.MetricName,
+		&i.Threshold,
+		&i.Value,
+		&i.OpenedAt,
+		&i.ResolvedAt,
+		&i.UpdatedAt,
+		&i.AcknowledgedAt,
+		&i.AcknowledgedBy,
+		&i.Assignee,
+		&i.SilencedUntil,
+		&i.ResolvedBy,
 	)
 	return i, err
 }
