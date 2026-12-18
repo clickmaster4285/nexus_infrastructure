@@ -3,7 +3,6 @@
  * 32 seeded certificates with stable ids (CRT-4101..), expiry status DERIVED
  * from expiresAt (never hardcoded). Swap `load*` for real `/api/certs` later.
  */
-import { servers } from "@/mocks/servers";
 import { logAudit } from "@/mocks/auditLogs";
 import { daysUntilExpiry, expiryStatus, healthScore, type CertStatus } from "@/utils/certStats";
 

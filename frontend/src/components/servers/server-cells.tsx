@@ -44,7 +44,7 @@ export function UsageCell({ value, tone = "blue", readable = false }: { value: n
 }
 
 export function NetworkCell({ server, readable = false }: { server: Server; readable?: boolean }) {
-  const values = serverNetworkTrends[server.id] ?? serverNetworkTrends["srv-01"];
+  const values = serverNetworkTrends[server.id] ?? [3, 5, 4, 7, 5, 6, 10, 7, 5, 8, 6, 9];
   const points = values.map((value, index) => `${(index / (values.length - 1)) * 38},${13 - value}`).join(" ");
   return (
     <span className="flex flex-col items-start gap-0.5">

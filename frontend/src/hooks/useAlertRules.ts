@@ -2,36 +2,50 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { ALERT_RULE_LIST, type AlertRule, type RuleSeverity, type RuleStatus, type RuleType, type TargetType } from "@/mocks/alertRules";
+import {
+  createAlertRule,
+  deleteAlertRule,
+  listAlertRules,
+  patchAlertRule,
+  type ApiAlertRule,
+} from "@/lib/alert-rules-api";
+import { listResources, type Resource } from "@/lib/resources-api";
+import {
+  type AlertRule,
+  type RuleCondition,
+  type RuleSeverity,
+  type RuleStatus,
+  type RuleType,
+  type TargetType,
+} from "@/mocks/alertRules";
 import { formatCondition } from "@/utils/formatCondition";
 
 export type RuleTypeFilter = "all" | RuleType;
 
 export interface RuleFilters {
   query: string;
-  /** Empty selection = all severities. */
   severity: RuleSeverity[];
-  /** Quick type tab: "all" shows every rule type. */
   type: RuleTypeFilter;
-  /** Multi-select checkbox dropdown; empty = all. */
   statusSelection: RuleStatus[];
-  /** Multi-select checkbox dropdown; empty = all. */
   targetTypes: TargetType[];
-  /** Show only rules that fired in the last 24h. */
   firedOnly: boolean;
 }
 
-export const DEFAULT_RULE_FILTERS: RuleFilters = { query: "", severity: [], type: "all", statusSelection: [], targetTypes: [], firedOnly: false };
+export const DEFAULT_RULE_FILTERS: RuleFilters = {
+  query: "",
+  severity: [],
+  type: "all",
+  statusSelection: [],
+  targetTypes: [],
+  firedOnly: false,
+};
 
 export type RulesStatus = "loading" | "error" | "success";
 
 export interface UseAlertRulesResult {
-  /** Rules matching the filters, severity-first then name. */
   rules: AlertRule[];
-  /** Unfiltered list — KPI and tab counts derive from this. */
   allRules: AlertRule[];
   status: RulesStatus;
-  /** Re-runs the mock fetch (used by the error state's Retry button). */
   reload: () => void;
   toggleRule: (id: string) => void;
   setRulesEnabled: (ids: string[], enabled: boolean) => void;
@@ -39,100 +53,269 @@ export interface UseAlertRulesResult {
   unmuteRule: (id: string) => void;
   deleteRules: (ids: string[]) => void;
   duplicateRule: (id: string) => string | null;
-  /** Creates a rule from a partial draft; returns the new id. */
   createRule: (draft: Partial<AlertRule> & Pick<AlertRule, "name">, enable: boolean) => string;
-  /** Applies a partial update to one rule. */
   updateRule: (id: string, patch: Partial<AlertRule>) => void;
 }
 
-function cloneRule(rule: AlertRule): AlertRule {
-  return { ...rule, notifications: { ...rule.notifications, channels: [...rule.notifications.channels], recipients: [...rule.notifications.recipients] }, condition: { ...rule.condition }, fireHistory: [...rule.fireHistory], metric: [...rule.metric], recentFires: [...rule.recentFires], audit: [...rule.audit], tags: [...rule.tags] };
+const SEVERITY_UI: Record<string, RuleSeverity> = {
+  critical: "Critical",
+  warning: "Warning",
+  info: "Info",
+};
+
+const SEVERITY_API: Record<RuleSeverity, string> = {
+  Critical: "critical",
+  Warning: "warning",
+  Info: "info",
+};
+
+const METRIC_FROM_LABEL: Record<string, string> = {
+  "cpu usage": "cpu.usage_pct",
+  "cpu.usage_pct": "cpu.usage_pct",
+  "cpu.max": "cpu.max",
+  "cpu max": "cpu.max",
+  memory: "mem.used_pct",
+  "mem.used_pct": "mem.used_pct",
+  "memory usage": "mem.used_pct",
+  disk: "disk.used_pct",
+  "disk.used_pct": "disk.used_pct",
+  "disk usage": "disk.used_pct",
+  "net in": "net.rx_bps",
+  "net.rx_bps": "net.rx_bps",
+  "net out": "net.tx_bps",
+  "net.tx_bps": "net.tx_bps",
+};
+
+const METRIC_LABEL: Record<string, { metric: string; unit: string }> = {
+  "cpu.usage_pct": { metric: "CPU usage", unit: "%" },
+  "cpu.max": { metric: "CPU max", unit: "%" },
+  "mem.used_pct": { metric: "Memory usage", unit: "%" },
+  "disk.used_pct": { metric: "Disk usage", unit: "%" },
+  "net.rx_bps": { metric: "Net in", unit: "bps" },
+  "net.tx_bps": { metric: "Net out", unit: "bps" },
+};
+
+function targetTypeFor(resource: Resource | undefined): TargetType {
+  if (!resource) return "VM";
+  switch (resource.kind) {
+    case "network":
+      return "Network";
+    case "storage":
+      return "VM";
+    default:
+      return "VM";
+  }
+}
+
+function durationLabel(seconds: number | null): string | undefined {
+  if (seconds == null || seconds <= 0) return undefined;
+  if (seconds % 60 === 0) return `${seconds / 60}m`;
+  return `${seconds}s`;
+}
+
+function parseDurationSeconds(duration?: string): number | null {
+  if (!duration) return null;
+  const m = /^(\d+)(m|s|h)?$/i.exec(duration.trim());
+  if (!m) return null;
+  const n = Number(m[1]);
+  const u = (m[2] || "s").toLowerCase();
+  if (u === "h") return n * 3600;
+  if (u === "m") return n * 60;
+  return n;
+}
+
+function mapApiRule(api: ApiAlertRule, resourcesById: Map<string, Resource>): AlertRule {
+  const resource = resourcesById.get(api.resourceId);
+  const label = METRIC_LABEL[api.metricName] ?? { metric: api.metricName, unit: "" };
+  const condition: RuleCondition = {
+    metric: label.metric,
+    operator: (api.operator as RuleCondition["operator"]) || ">",
+    value: api.threshold,
+    unit: label.unit,
+    duration: durationLabel(api.durationSeconds),
+    evaluationInterval: "15s",
+  };
+  const severity = SEVERITY_UI[api.severity] ?? "Warning";
+  return {
+    id: api.id,
+    name: api.name,
+    description: api.description,
+    type: "Threshold",
+    severity,
+    status: api.enabled ? "Enabled" : "Disabled",
+    target: resource?.name || resource?.hostname || api.resourceId,
+    targetType: targetTypeFor(resource),
+    condition,
+    notifications: {
+      channels: ["Email"],
+      recipients: [],
+      escalationMinutes: 0,
+      repeatInterval: "",
+      respectQuietHours: false,
+    },
+    lastFiredAt: null,
+    fired24h: 0,
+    fireHistory: new Array(24).fill(0),
+    metric: [],
+    recentFires: [],
+    audit: [],
+    updatedBy: "api",
+    updatedAt: api.updatedAt,
+    mutedUntil: null,
+    tags: [],
+  };
+}
+
+function resolveMetricName(condition?: RuleCondition): string | null {
+  if (!condition) return null;
+  const key = condition.metric.trim().toLowerCase();
+  return METRIC_FROM_LABEL[key] ?? (key.includes(".") ? key : null);
+}
+
+function resolveResourceId(target: string | undefined, resources: Resource[]): string | null {
+  if (!target) return null;
+  const t = target.trim().toLowerCase();
+  const hit = resources.find(
+    (r) => r.id === target || r.name.toLowerCase() === t || r.hostname.toLowerCase() === t,
+  );
+  return hit?.id ?? null;
 }
 
 /**
- * Mock async fetch for Alert Rules with a 200-400ms delay and
- * loading/error/success states. Swap the body of `load` for a real
- * `fetch("/api/rules")` later — the signature stays the same. Mutations
- * update local mock state so the UI stays consistent.
+ * Alert Rules from `GET /api/alert-rules`. Keeps `UseAlertRulesResult` so the
+ * dashboard stays unchanged. Mock-only fields (anomaly, Slack, fire history)
+ * stay empty. Mute maps to disable (no mute column in the API yet).
  *
- * Error state is reachable via `?rulesError=1` in the URL (first attempt
- * fails, Retry succeeds) so it can be exercised without touching the network.
+ * `?rulesError=1` forces the first load to fail (Retry works).
  */
 export function useAlertRules(filters: RuleFilters): UseAlertRulesResult {
   const [allRules, setAllRules] = useState<AlertRule[]>([]);
+  const [resources, setResources] = useState<Resource[]>([]);
   const [status, setStatus] = useState<RulesStatus>("loading");
   const attemptRef = useRef(0);
+  const resourcesRef = useRef<Resource[]>([]);
+  resourcesRef.current = resources;
 
   const load = useCallback(() => {
+    let cancelled = false;
     setStatus("loading");
     const attempt = attemptRef.current;
     attemptRef.current += 1;
-    const delay = 200 + Math.random() * 200;
-    const timer = window.setTimeout(() => {
-      const forcedError = typeof window !== "undefined" && window.location.search.includes("rulesError=1");
-      if (forcedError && attempt === 0) {
+
+    const forcedError = typeof window !== "undefined" && window.location.search.includes("rulesError=1");
+    if (forcedError && attempt === 0) {
+      setAllRules([]);
+      setStatus("error");
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    void Promise.all([listAlertRules(), listResources()])
+      .then(([rules, res]) => {
+        if (cancelled) return;
+        const byId = new Map(res.map((r) => [r.id, r]));
+        setResources(res);
+        setAllRules(rules.map((rule) => mapApiRule(rule, byId)));
+        setStatus("success");
+      })
+      .catch(() => {
+        if (cancelled) return;
         setAllRules([]);
         setStatus("error");
-        return;
-      }
-      setAllRules(ALERT_RULE_LIST.map(cloneRule));
-      setStatus("success");
-    }, delay);
-    return () => window.clearTimeout(timer);
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => load(), [load]);
 
-  const patchRules = useCallback((ids: string[], patch: (rule: AlertRule) => Partial<AlertRule>) => {
-    setAllRules((current) => current.map((rule) => (ids.includes(rule.id) ? { ...rule, ...patch(rule) } : rule)));
-  }, []);
-
   const toggleRule = useCallback((id: string) => {
-    patchRules([id], (rule) => ({ status: rule.status === "Enabled" ? ("Disabled" as RuleStatus) : ("Enabled" as RuleStatus), mutedUntil: null }));
-  }, [patchRules]);
+    const rule = allRules.find((r) => r.id === id);
+    if (!rule) return;
+    void patchAlertRule(id, { enabled: rule.status !== "Enabled" }).then(() => load());
+  }, [allRules, load]);
 
   const setRulesEnabled = useCallback((ids: string[], enabled: boolean) => {
-    patchRules(ids, () => ({ status: enabled ? ("Enabled" as RuleStatus) : ("Disabled" as RuleStatus), mutedUntil: null }));
-  }, [patchRules]);
+    void Promise.all(ids.map((id) => patchAlertRule(id, { enabled }))).then(() => load());
+  }, [load]);
 
-  const muteRules = useCallback((ids: string[], hours: number) => {
-    patchRules(ids, () => ({ status: "Muted" as RuleStatus, mutedUntil: new Date(Date.now() + hours * 60 * 60 * 1000).toISOString() }));
-  }, [patchRules]);
+  const muteRules = useCallback((ids: string[], _hours: number) => {
+    // No mute in API v1 — disable instead.
+    void Promise.all(ids.map((id) => patchAlertRule(id, { enabled: false }))).then(() => load());
+  }, [load]);
 
   const unmuteRule = useCallback((id: string) => {
-    patchRules([id], () => ({ status: "Enabled" as RuleStatus, mutedUntil: null }));
-  }, [patchRules]);
+    void patchAlertRule(id, { enabled: true }).then(() => load());
+  }, [load]);
 
   const deleteRules = useCallback((ids: string[]) => {
-    setAllRules((current) => current.filter((rule) => !ids.includes(rule.id)));
-  }, []);
+    void Promise.all(ids.map((id) => deleteAlertRule(id))).then(() => load());
+  }, [load]);
 
   const duplicateRule = useCallback((id: string): string | null => {
-    let duplicateId: string | null = null;
-    setAllRules((current) => {
-      const source = current.find((rule) => rule.id === id);
-      if (!source) return current;
-      const maxNumber = current.reduce((max, rule) => Math.max(max, Number(rule.id.replace(/\D/g, "")) || 0), 0);
-      duplicateId = `RUL-${maxNumber + 1}`;
-      const copy: AlertRule = {
-        ...cloneRule(source),
-        id: duplicateId,
-        name: `${source.name} (copy)`,
-        status: "Disabled",
-        mutedUntil: null,
-        fired24h: 0,
-        fireHistory: new Array(24).fill(0),
-        recentFires: [],
-        updatedBy: "you@nexus.io",
-        updatedAt: new Date().toISOString(),
-      };
-      const index = current.findIndex((rule) => rule.id === id);
-      const next = [...current];
-      next.splice(index + 1, 0, copy);
-      return next;
-    });
-    return duplicateId;
-  }, []);
+    const source = allRules.find((r) => r.id === id);
+    if (!source) return null;
+    const resourceId = resolveResourceId(source.target, resourcesRef.current);
+    const metricName = resolveMetricName(source.condition);
+    if (!resourceId || !metricName) return null;
+    void createAlertRule({
+      name: `${source.name} (copy)`,
+      description: source.description,
+      resourceId,
+      metricName,
+      operator: source.condition.operator === ">" ? ">" : ">",
+      threshold: source.condition.value,
+      durationSeconds: parseDurationSeconds(source.condition.duration),
+      severity: SEVERITY_API[source.severity],
+      enabled: false,
+    }).then(() => load());
+    return "pending";
+  }, [allRules, load]);
+
+  const createRule = useCallback((draft: Partial<AlertRule> & Pick<AlertRule, "name">, enable: boolean): string => {
+    const resourceId = resolveResourceId(draft.target, resourcesRef.current);
+    const metricName = resolveMetricName(draft.condition);
+    if (!resourceId || !metricName) {
+      return "";
+    }
+    const pending = `pending-${Date.now()}`;
+    void createAlertRule({
+      name: draft.name.trim(),
+      description: draft.description ?? "",
+      resourceId,
+      metricName,
+      operator: ">",
+      threshold: draft.condition?.value ?? 0,
+      durationSeconds: parseDurationSeconds(draft.condition?.duration),
+      severity: SEVERITY_API[draft.severity ?? "Warning"],
+      enabled: enable,
+    }).then(() => load());
+    return pending;
+  }, [load]);
+
+  const updateRule = useCallback((id: string, patch: Partial<AlertRule>) => {
+    const body: Parameters<typeof patchAlertRule>[1] = {};
+    if (patch.name != null) body.name = patch.name;
+    if (patch.description != null) body.description = patch.description;
+    if (patch.severity != null) body.severity = SEVERITY_API[patch.severity];
+    if (patch.status === "Enabled") body.enabled = true;
+    if (patch.status === "Disabled" || patch.status === "Muted") body.enabled = false;
+    if (patch.target != null) {
+      const rid = resolveResourceId(patch.target, resourcesRef.current);
+      if (rid) body.resourceId = rid;
+    }
+    if (patch.condition != null) {
+      const metricName = resolveMetricName(patch.condition);
+      if (metricName) body.metricName = metricName;
+      body.operator = patch.condition.operator;
+      body.threshold = patch.condition.value;
+      body.durationSeconds = parseDurationSeconds(patch.condition.duration);
+    }
+    void patchAlertRule(id, body).then(() => load());
+  }, [load]);
 
   const rules = useMemo(() => {
     const tokens = filters.query.toLowerCase().split(/\s+/).filter(Boolean);
@@ -154,50 +337,18 @@ export function useAlertRules(filters: RuleFilters): UseAlertRulesResult {
       .sort((a, b) => severityRank[a.severity] - severityRank[b.severity] || a.name.localeCompare(b.name));
   }, [allRules, filters]);
 
-  const nextRuleNumber = useCallback((current: AlertRule[]) => current.reduce((max, rule) => Math.max(max, Number(rule.id.replace(/\D/g, "")) || 0), 0) + 1, []);
-
-  const createRule = useCallback((draft: Partial<AlertRule> & Pick<AlertRule, "name">, enable: boolean): string => {
-    let createdId = "";
-    setAllRules((current) => {
-      createdId = `RUL-${nextRuleNumber(current)}`;
-      const now = new Date();
-      const rule: AlertRule = {
-        id: createdId,
-        name: draft.name.trim(),
-        description: draft.description ?? "",
-        type: draft.type ?? "Threshold",
-        severity: draft.severity ?? "Warning",
-        status: enable ? "Enabled" : "Disabled",
-        target: draft.target ?? "api-server-01",
-        targetType: draft.targetType ?? "API",
-        condition: draft.condition ?? { metric: "CPU usage", operator: ">", value: 90, unit: "%", duration: "5m", evaluationInterval: "30s" },
-        notifications: draft.notifications ?? { channels: ["Email"], recipients: ["on-call@nexus.io"], escalationMinutes: 30, repeatInterval: "1h", respectQuietHours: true },
-        lastFiredAt: null,
-        fired24h: 0,
-        fireHistory: new Array(24).fill(0),
-        metric: draft.metric ?? [],
-        recentFires: [],
-        audit: [{ id: `au-${Date.now()}`, at: now.toISOString(), epochMs: now.getTime(), actor: "you@nexus.io", action: "Rule created" }],
-        updatedBy: "you@nexus.io",
-        updatedAt: now.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }),
-        mutedUntil: null,
-        tags: draft.tags ?? [],
-      };
-      return [rule, ...current];
-    });
-    return createdId;
-  }, [nextRuleNumber]);
-
-  const updateRule = useCallback((id: string, patch: Partial<AlertRule>) => {
-    setAllRules((current) =>
-      current.map((rule) => {
-        if (rule.id !== id) return rule;
-        const now = Date.now();
-        const entry = { id: `au-${now}`, at: new Date(now).toISOString(), epochMs: now, actor: "you@nexus.io", action: "Rule edited" };
-        return { ...rule, ...patch, audit: patch.audit ?? [entry, ...rule.audit] };
-      }),
-    );
-  }, []);
-
-  return { rules, allRules, status, reload: load, toggleRule, setRulesEnabled, muteRules, unmuteRule, deleteRules, duplicateRule, createRule, updateRule };
+  return {
+    rules,
+    allRules,
+    status,
+    reload: load,
+    toggleRule,
+    setRulesEnabled,
+    muteRules,
+    unmuteRule,
+    deleteRules,
+    duplicateRule,
+    createRule,
+    updateRule,
+  };
 }

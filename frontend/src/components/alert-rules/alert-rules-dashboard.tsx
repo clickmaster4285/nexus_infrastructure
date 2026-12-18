@@ -64,6 +64,10 @@ export function AlertRulesDashboard() {
   const isLoading = status === "loading";
   const isError = status === "error";
 
+  useEffect(() => {
+    if (status === "success") setLastUpdated(new Date());
+  }, [status, allRules]);
+
   const stats = useMemo(() => deriveRuleStats(allRules), [allRules]);
   const detailRule = useMemo(() => allRules.find((rule) => rule.id === detailId) ?? null, [allRules, detailId]);
 
@@ -197,7 +201,11 @@ export function AlertRulesDashboard() {
       notify(enable ? `Rule ${id} saved and enabled.` : `Rule ${id} saved.`);
     } else {
       const id = createRule(payload, enable);
-      notify(enable ? `Rule ${id} created and enabled.` : `Rule ${id} created (disabled).`);
+      if (!id) {
+        notify("Could not create rule — target must match a real resource and metric must map to the API.");
+        return;
+      }
+      notify(enable ? "Rule created and enabled." : "Rule created (disabled).");
     }
     setEditorState(null);
   };
@@ -209,11 +217,14 @@ export function AlertRulesDashboard() {
     },
     onEdit: (rule: AlertRule) => setEditorState({ mode: "edit", rule }),
     onDuplicate: (rule: AlertRule) => {
-      const duplicateId = duplicateRule(rule.id);
-      notify(duplicateId ? `Duplicated as ${duplicateId} (disabled).` : `Could not duplicate ${rule.id}.`);
+      const ok = duplicateRule(rule.id);
+      notify(ok ? `Duplicating ${rule.name} (disabled).` : `Could not duplicate ${rule.id}.`);
     },
-    onMute: (ids: string[], hours: number) => { muteRules(ids, hours); notify(`Muted ${ids.length === 1 ? ids[0] : `${ids.length} rules`} for ${hours}h.`); },
-    onUnmute: (rule: AlertRule) => { unmuteRule(rule.id); notify(`${rule.name} unmuted.`); },
+    onMute: (ids: string[], hours: number) => {
+      muteRules(ids, hours);
+      notify(`Disabled ${ids.length === 1 ? ids[0] : `${ids.length} rules`} (mute maps to disable until the API supports it).`);
+    },
+    onUnmute: (rule: AlertRule) => { unmuteRule(rule.id); notify(`${rule.name} enabled.`); },
     onDelete: (rule: AlertRule) => setDeleteTargets([rule]),
     onViewAlerts: (rule: AlertRule) => router.push(`/operations/alerts?rule=${rule.id}`),
     onOpenDetail: (rule: AlertRule) => setDetailId(rule.id),
@@ -253,13 +264,12 @@ export function AlertRulesDashboard() {
       <PageHeader
         breadcrumbs={["Operations", "Alert Rules"]}
         title="Alert Rules"
-        subtitle="Threshold, anomaly and composite rules with notification policies"
-        demo
+        subtitle="Threshold rules from the API (anomaly/composite UI still local-only)"
         lastUpdated={formattedUpdated}
         onRefresh={() => { reload(); setLastUpdated(new Date()); }}
         actions={
           <div className="flex shrink-0 flex-wrap items-center gap-2">
-            <Button variant="outline" onClick={() => notify("Import is not wired in this demo. Upload a CSV/JSON export of rules.")} >
+            <Button variant="outline" onClick={() => notify("Import is not wired yet.")} >
               <Upload size={15} aria-hidden="true" />Import
             </Button>
             <AlertMenu
@@ -331,7 +341,7 @@ export function AlertRulesDashboard() {
                   count={selectedIds.length}
                   onEnable={() => runBulk((ids) => setRulesEnabled(ids, true), `${selectedIds.length} ${selectedIds.length === 1 ? "rule" : "rules"} enabled.`)}
                   onDisable={() => runBulk((ids) => setRulesEnabled(ids, false), `${selectedIds.length} ${selectedIds.length === 1 ? "rule" : "rules"} disabled.`)}
-                  onMute={(hours) => runBulk((ids) => muteRules(ids, hours), `Muted ${selectedIds.length} ${selectedIds.length === 1 ? "rule" : "rules"} for ${hours}h.`)}
+                  onMute={(hours) => runBulk((ids) => muteRules(ids, hours), `Disabled ${selectedIds.length} ${selectedIds.length === 1 ? "rule" : "rules"} (mute → disable).`)}
                   onDelete={() => setDeleteTargets(selectedRules)}
                   onClear={() => setSelectedIds([])}
                 />
@@ -386,8 +396,8 @@ export function AlertRulesDashboard() {
             <DialogTitle>{deleteTargets.length === 1 ? `Delete rule ${deleteTargets[0]?.id}?` : `Delete ${deleteTargets.length} rules?`}</DialogTitle>
             <DialogDescription>
               {deleteTargets.length === 1
-                ? `"${deleteTargets[0]?.name}" will be removed. This cannot be undone from this demo.`
-                : "The selected rules will be removed. This cannot be undone from this demo."}
+                ? `"${deleteTargets[0]?.name}" will be soft-deleted on the server.`
+                : "The selected rules will be soft-deleted on the server."}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
