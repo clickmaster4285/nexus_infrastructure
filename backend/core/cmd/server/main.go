@@ -27,6 +27,10 @@ func main() {
 	}
 	defer pool.Close()
 
+	evalCtx, evalCancel := context.WithCancel(context.Background())
+	defer evalCancel()
+	go api.StartAlertEvaluator(evalCtx, pool)
+
 	port := os.Getenv("PORT")
 	host := os.Getenv("HOST")
 	address := host+port

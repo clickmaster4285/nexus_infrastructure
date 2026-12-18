@@ -73,6 +73,7 @@ func newChiRouter(pool *pgxpool.Pool) http.Handler {
 
 		pr.Delete("/api/enrollment-tokens/{id}", handleRevokeEnrollmentToken(pool))
 
+		// Alert rules and alerts 
 		pr.Route("/api/alert-rules", func(ar chi.Router) {
 			ar.Get("/", handleListAlertRules(pool))
 			ar.Post("/", handleCreateAlertRule(pool))
@@ -80,6 +81,9 @@ func newChiRouter(pool *pgxpool.Pool) http.Handler {
 			ar.Patch("/{id}", handleUpdateAlertRule(pool))
 			ar.Delete("/{id}", handleDeleteAlertRule(pool))
 		})
+
+		// Alerts page 
+		pr.Get("/api/alerts", handleListAlerts(pool))
 
 		// Browser live metrics (Connect). Same cookie login as REST; chi CORS
 		// / Logger / Recoverer apply. Agents stay on the top-level mux, not here.

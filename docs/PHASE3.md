@@ -368,7 +368,7 @@ Use `ssh -t` for any command with `sudo` (otherwise: `sudo: A terminal is requir
 - [x] **Before 3b: live connections**, one step at a time, each tested — design: [2026-12-07-live-connections-design.md](superpowers/specs/2026-12-07-live-connections-design.md) (approved 2026-12-09). (1)–(4) ✅; **(4b)** ✅ 2026-12-17 agent **0.4.0** on VM (`cpu.max` peaks above average, e.g. ~50% vs ~13% in one 15 s window); (5+) more live streams, then the browser terminal (WebSocket) — still open, can follow 3b.
 - [ ] **Step 3b:** alert rules → alerts — [design](superpowers/specs/2026-12-17-step3b-alert-rules.md) (approach A, 2026-12-17).
   - [x] **Piece 1:** rules table + `/api/alert-rules` CRUD — [plan](superpowers/plans/2026-12-17-step3b-piece1-alert-rules-crud.md) — done 2026-12-17 (owner DIY; curl Done-when pass). Note: fill migration SQL **before** first `goose up` (empty Up left a version row with no table; fixed with `down` then `up`).
-  - [ ] **Piece 2:** alerts table + evaluator + `GET /api/alerts` — [plan](superpowers/plans/2026-12-17-step3b-piece2-alerts-evaluator.md) (approved 2026-12-17; owner DIY).
+  - [x] **Piece 2:** alerts table + evaluator + `GET /api/alerts` — [plan](superpowers/plans/2026-12-17-step3b-piece2-alerts-evaluator.md) — done 2026-12-18 (owner DIY; VM `cpu.max` > 50 fired then resolved via curl).
   - [ ] **Piece 3:** Alerts API + frontend off mocks.
   - Include when designing later pieces: store 2 s detail automatically during trouble, with a hard limit (live connections design, "Later, with Step 3b alerts").
 

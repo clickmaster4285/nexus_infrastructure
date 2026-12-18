@@ -45,6 +45,36 @@ func (q *Queries) InsertMetricPointsSkipDuplicates(ctx context.Context, arg Inse
 	return result.RowsAffected(), nil
 }
 
+const latestMetricValue = `-- name: LatestMetricValue :one
+SELECT value, time
+FROM metric_points
+WHERE resource_id = $1
+  AND name = $2
+  AND device = $3
+  AND time > now() - interval '15 minutes'
+ORDER BY time DESC
+LIMIT 1
+`
+
+type LatestMetricValueParams struct {
+	ResourceID pgtype.UUID `json:"resource_id"`
+	Name       string      `json:"name"`
+	Device     string      `json:"device"`
+}
+
+type LatestMetricValueRow struct {
+	Value float64            `json:"value"`
+	Time  pgtype.Timestamptz `json:"time"`
+}
+
+// Newest point for one series in the last 15 minutes (evaluator).
+func (q *Queries) LatestMetricValue(ctx context.Context, arg LatestMetricValueParams) (LatestMetricValueRow, error) {
+	row := q.db.QueryRow(ctx, latestMetricValue, arg.ResourceID, arg.Name, arg.Device)
+	var i LatestMetricValueRow
+	err := row.Scan(&i.Value, &i.Time)
+	return i, err
+}
+
 const latestMetrics = `-- name: LatestMetrics :many
 SELECT DISTINCT ON (name, device) name, device, value, time
 FROM metric_points

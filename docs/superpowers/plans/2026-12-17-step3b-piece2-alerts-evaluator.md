@@ -32,12 +32,12 @@
 
 | # | Task | Done when |
 |---|------|-----------|
-| 1 | Migration `alerts` | goose up; `\d alerts` |
-| 2 | sqlc queries + generate | `Alert` type + query methods |
-| 3 | Evaluator package/loop | unit-style logic ready; wired from main |
-| 4 | `GET /api/alerts` + router | list returns JSON |
-| 5 | VM Done-when | fire + resolve via curl |
-| 6 | Docs | PLAN / PHASE3 / STATUS |
+| 1 | Migration `alerts` | goose up; `\d alerts` — **done** (`20261217123301_…`) |
+| 2 | sqlc queries + generate | `Alert` type + query methods — **done** |
+| 3 | Evaluator package/loop | unit-style logic ready; wired from main — **done** |
+| 4 | `GET /api/alerts` + router | list returns JSON — **done** |
+| 5 | VM Done-when | fire + resolve via curl — **done 2026-12-18** |
+| 6 | Docs | PLAN / PHASE3 / STATUS — **done 2026-12-18** |
 
 ---
 
@@ -45,14 +45,14 @@
 
 | File | Action |
 |------|--------|
-| `backend/core/migrations/YYYYMMDDHHMMSS_create_alerts.sql` | **Create** via `goose create` |
-| `backend/core/internal/db/queries/alerts.sql` | **Create** (+ maybe extend `alert_rules.sql` / `metrics.sql`) |
-| `backend/core/internal/db/sqlc/*` | **Generate** |
-| `backend/core/internal/api/alerts_eval.go` (or `internal/alerter/`) | **Create** — tick loop |
-| `backend/core/internal/api/alerts.go` | **Create** — list handler |
-| `backend/core/cmd/server/main.go` | **Modify** — start evaluator |
-| `backend/core/internal/api/router.go` | **Modify** — `GET /api/alerts` |
-| `PLAN.md`, `docs/PHASE3.md`, … | **Modify** |
+| `backend/core/migrations/20261217123301_create_alerts.sql` | **Created** ✅ |
+| `backend/core/internal/db/queries/alerts.sql` (+ `ListEnabledAlertRules`, `LatestMetricValue`) | **Created** ✅ |
+| `backend/core/internal/db/sqlc/*` | **Generated** ✅ |
+| `backend/core/internal/api/alerts_eval.go` | **Created** — 15 s tick ✅ |
+| `backend/core/internal/api/alerts.go` | **Created** — list handler ✅ |
+| `backend/core/cmd/server/main.go` | **Modified** — start evaluator ✅ |
+| `backend/core/internal/api/router.go` | **Modified** — `GET /api/alerts` ✅ |
+| `PLAN.md`, `docs/PHASE3.md`, … | **Updated** ✅ |
 
 ---
 
@@ -229,16 +229,10 @@ pr.Get("/api/alerts", handleListAlerts(pool))
 
 ---
 
-### Task 6: Docs
+### Task 6: Docs ✅
 
-- [ ] Mark Piece 2 done in `PLAN.md`, `docs/PHASE3.md`, this plan, spec Done-when, `STATUS.md`.
-- [ ] Commit message (owner commits when ready):
-
-```
-feat(core): alert evaluator opens and resolves alerts (3b piece 2)
-
-Evaluate enabled threshold rules against latest metrics every 15s.
-```
+- [x] Mark Piece 2 done in `PLAN.md`, `docs/PHASE3.md`, this plan, spec Done-when, `STATUS.md` (2026-12-18).
+- [ ] Commit (owner when ready) — see message below.
 
 ---
 

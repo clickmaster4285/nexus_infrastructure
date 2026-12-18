@@ -130,6 +130,46 @@ func (q *Queries) ListAlertRules(ctx context.Context) ([]AlertRule, error) {
 	return items, nil
 }
 
+const listEnabledAlertRules = `-- name: ListEnabledAlertRules :many
+SELECT id, name, description, resource_id, metric_name, operator, threshold, duration_seconds, severity, enabled, created_at, updated_at, deleted_at FROM alert_rules
+WHERE deleted_at IS NULL AND enabled = TRUE
+ORDER BY created_at
+`
+
+func (q *Queries) ListEnabledAlertRules(ctx context.Context) ([]AlertRule, error) {
+	rows, err := q.db.Query(ctx, listEnabledAlertRules)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AlertRule
+	for rows.Next() {
+		var i AlertRule
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Description,
+			&i.ResourceID,
+			&i.MetricName,
+			&i.Operator,
+			&i.Threshold,
+			&i.DurationSeconds,
+			&i.Severity,
+			&i.Enabled,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DeletedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const softDeleteAlertRule = `-- name: SoftDeleteAlertRule :execrows
 UPDATE alert_rules
 SET deleted_at = now(), updated_at = now()

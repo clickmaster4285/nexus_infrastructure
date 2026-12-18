@@ -3,6 +3,11 @@ SELECT * FROM alert_rules
 WHERE deleted_at IS NULL
 ORDER BY created_at DESC;
 
+-- name: ListEnabledAlertRules :many
+SELECT * FROM alert_rules
+WHERE deleted_at IS NULL AND enabled = TRUE
+ORDER BY created_at;
+
 -- name: GetAlertRule :one
 SELECT * FROM alert_rules
 WHERE id = $1 AND deleted_at IS NULL;

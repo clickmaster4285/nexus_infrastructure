@@ -22,7 +22,7 @@ Incidents, audit, email/webhook stay later checklist items in [PLAN.md](../../..
 | Piece | What | Done when |
 |------|------|-----------|
 | **1** | `alert_rules` table + REST CRUD | curl create/list/get/patch/delete; rule stored in DB — **done 2026-12-17** (checked on `:5000`) |
-| **2** | `alerts` table + evaluator + thin `GET /api/alerts` | high CPU on VM → firing row; recover → resolved — design approved 2026-12-17 |
+| **2** | `alerts` table + evaluator + thin `GET /api/alerts` | high CPU on VM → firing; recover → resolved — **done 2026-12-18** |
 | **3** | Full Alerts API + frontend `useAlerts` / rules list | Alerts page shows the real firing alert |
 | **4+** | Trouble 2 s detail, incidents, audit, notify | As in PLAN.md |
 
@@ -170,13 +170,15 @@ No ack / assign / silence in Piece 2.
 - Spamming a new row every tick while still bad
 - Blocking the HTTP server on a slow evaluate (keep the tick work short; log errors and continue)
 
-### Done when (Piece 2)
+### Done when (Piece 2) — ✅ 2026-12-18
 
 1. Migration applied; `\d alerts` OK.
 2. Recreate enabled rule on VM resource (`cpu.max` > e.g. 50, `durationSeconds` null or 30).
 3. Stress VM → within ~30–45 s, `GET /api/alerts` shows `status: firing` with a sensible `value`.
 4. Stop stress → later tick shows that alert `resolved` (or a new list entry resolved).
 5. Docs: Piece 2 marked done; next = Piece 3.
+
+Checked on `:5000`: rule `cpu.max` > 50 → firing (`value` ~50.4) → resolved (`value` ~0.25). Duplicate same-name rule cleaned up (one enabled rule left).
 
 ---
 

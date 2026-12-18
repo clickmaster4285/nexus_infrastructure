@@ -50,3 +50,14 @@ SELECT DISTINCT ON (name, device) name, device, value, time
 FROM metric_points
 WHERE resource_id = $1 AND time > now() - interval '15 minutes'
 ORDER BY name, device, time DESC;
+
+-- name: LatestMetricValue :one
+-- Newest point for one series in the last 15 minutes (evaluator).
+SELECT value, time
+FROM metric_points
+WHERE resource_id = $1
+  AND name = $2
+  AND device = $3
+  AND time > now() - interval '15 minutes'
+ORDER BY time DESC
+LIMIT 1;
