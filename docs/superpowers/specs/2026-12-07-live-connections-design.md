@@ -163,7 +163,7 @@ The problem it fixes: a stored 15 s point is an average, so a 4 s spike to 100% 
 
 ### Later, with Step 3b alerts: store detail automatically during trouble
 
-Noted here, **not designed or built in this spec**. When CPU goes above a threshold (e.g. 80 %), the agent would store 2 s samples for a few minutes, then go back to 15 s, so incidents can be replayed second by second. It needs a hard limit (e.g. at most 30 min of 2 s detail per hour), or an always-busy server would store 2 s samples all day (about 1 M rows/day). Designed together with the alert rules in Step 3b. (Owner agreed, 2026-12-09.)
+**Built 2026-12-19 as Step 3b Piece 4** (approach A) — [design](2026-12-19-step3b-piece4-trouble-detail.md) · [plan](../plans/2026-12-19-step3b-piece4-trouble-detail.md). While a resource has open firing/acked alerts, core sends `SetStoreDetail` on the agent stream; agent **0.5.0** stores 2 s samples via Batch (own collector). Caps: ~15 min window + rolling-hour credit (env-tunable). Live `SetLive` stays watch-only and is never stored. (Idea noted 2026-12-09; shipped with 3b alerts.)
 
 ### Step 5 onward: more live streams, each as its own small design
 

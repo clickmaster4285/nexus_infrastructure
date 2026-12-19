@@ -123,7 +123,7 @@ Ordered plan (auth first, then resources): **[docs/PHASE2.md](docs/PHASE2.md)**.
 - [x] **Piece 2:** `alerts` table + evaluator + `GET /api/alerts` — [plan](docs/superpowers/plans/2026-12-17-step3b-piece2-alerts-evaluator.md) — done 2026-12-18 (VM: `cpu.max` > 50 → firing → resolved)
 - [x] **Piece 3:** Alerts API (ack/resolve/assign/silence) + Alerts page off mocks — [plan](docs/superpowers/plans/2026-12-18-step3b-piece3-alerts-ui.md) — done 2026-12-18 (browser shows real VM alerts)
 - [x] **Piece 3b:** Alert Rules page off mocks — [plan](docs/superpowers/plans/2026-12-18-step3b-alert-rules-ui.md) — done 2026-12-18 (approach A; create from UI; disk evaluator device fix)
-- [ ] **Piece 4:** Trouble 2 s detail storage (hard cap) — [design](docs/superpowers/specs/2026-12-19-step3b-piece4-trouble-detail.md) · [DIY plan](docs/superpowers/plans/2026-12-19-step3b-piece4-trouble-detail.md) (approach A)
+- [x] **Piece 4:** Trouble 2 s detail storage (hard cap) — [design](docs/superpowers/specs/2026-12-19-step3b-piece4-trouble-detail.md) · [DIY plan](docs/superpowers/plans/2026-12-19-step3b-piece4-trouble-detail.md) — done 2026-12-19 (approach A; agent 0.5.0; VM: ~2 s `metric_points` while firing, back to ~15 s after off)
 - [ ] Incidents API – swap `useIncidents`; create an incident from an alert
 - [ ] Every mutation writes an audit event; Audit Logs page reads it
 - [ ] Notifications: email/webhook adapter
@@ -142,6 +142,6 @@ OpenTelemetry traces/APM · dependency graph and root-cause analysis · anomaly 
 
 ## Next action
 
-**Next:** Piece 4 DIY — start Task 1 (proto `SetStoreDetail`) in [plan](docs/superpowers/plans/2026-12-19-step3b-piece4-trouble-detail.md).
+**Next:** Incidents API — swap `useIncidents`; create an incident from an alert (Step 3b after Piece 4).
 
 Details: [docs/PHASE3.md](docs/PHASE3.md) · [docs/PHASE2.md](docs/PHASE2.md) · [docs/BACKEND.md](docs/BACKEND.md) · [docs/LOCAL_INFRA.md](docs/LOCAL_INFRA.md).

@@ -1,6 +1,6 @@
 # Backlog — fix later, one at a time
 
-_Last updated: 2026-12-19 (agent remote/auto update)_
+_Last updated: 2026-12-19 (alerts list not live)_
 
 How we use this file:
 
@@ -24,6 +24,13 @@ Related lists (don’t duplicate everything — link instead):
 - **Today:** Upgrade is manual — build on the PC, `scp` to the host, `install` to `/usr/local/bin`, restart systemd ([PHASE3.md](PHASE3.md) “Upgrade an existing agent”).
 - **Rough shape (later):** core hosts versioned binaries (or a download URL); UI action “Update this agent” / “Update all”; agent receives an update command (or checks version on connect), downloads, verifies, replaces binary, restarts. Keep enroll key/config/buffer across upgrades.
 - **Found:** 2026-12-19 (Piece 4 deploy — operator still hand-copies binaries to the VM).
+
+### Alerts page does not update until manual refresh
+
+- **Symptom:** New / resolved / ack’d alerts on Operations → Alerts only show after clicking the header refresh (or reloading the page). The green **Live** badge in the top bar does **not** mean this list is streaming.
+- **Why:** `useAlerts` does a one-shot `GET /api/alerts` on mount (and on filter change / explicit `reload`). No poll interval and no push/SSE/gRPC watch for alert events. Resource charts get live metrics; the alerts table does not.
+- **Wanted:** Auto-refresh while the Alerts page is open (poll every N s, or a proper alerts watch stream later) so firing/resolved rows appear without a manual refresh.
+- **Found:** 2026-12-19 (Piece 4 Done-when — firing disk/RAM on TESTING SERVER invisible until refresh).
 
 ---
 

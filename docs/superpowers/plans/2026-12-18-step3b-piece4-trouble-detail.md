@@ -1,9 +1,9 @@
 # Step 3b Piece 4: Trouble 2 s detail storage — Task
 
-**Status:** implementing — DIY plan ready  
+**Status:** done 2026-12-19  
 **Goal:** While an alert is firing, store **2 s** metric samples for a short window so spikes can be replayed after reload — with a **hard cap**.
 
-**Design:** [2026-12-19-step3b-piece4-trouble-detail.md](../specs/2026-12-19-step3b-piece4-trouble-detail.md) (approved)  
+**Design:** [2026-12-19-step3b-piece4-trouble-detail.md](../specs/2026-12-19-step3b-piece4-trouble-detail.md) (built)  
 **DIY plan:** [2026-12-19-step3b-piece4-trouble-detail.md](2026-12-19-step3b-piece4-trouble-detail.md)  
 **Depends on:** Pieces 1–3b ✅
 
@@ -23,5 +23,5 @@
 - [x] **0** Owner picks A + knobs
 - [x] **1** Approve design spec
 - [x] **2** Write DIY implementation plan
-- [ ] **3** Implement Tasks 1–6 on TESTING SERVER
-- [ ] **4** Docs + commit sms
+- [x] **3** Implement Tasks 1–6 on TESTING SERVER
+- [x] **4** Docs (commit sms when owner asks)

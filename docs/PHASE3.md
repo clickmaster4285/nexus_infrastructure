@@ -290,7 +290,8 @@ browser: one WatchMetrics stream per tab (Connect) ──► stored batches + Li
 | `backend/core/internal/api/agent_enroll.go` | Enroll decision tree (attach / reuse with proof / back to pending / 409 / new) in one transaction |
 | `backend/proto/` (own Go module) | `nexus/agent/v1/agent.proto` + generated Go in `gen/` (`buf generate`); used by core and agent via `replace` |
 | `backend/core/internal/api/agent_grpc.go` | gRPC `AgentService`: `Enroll`, the `Connect` stream (Hello → version, Batch → Ack, Inventory), key recheck every 60 s |
-| `backend/core/internal/api/agent_hub.go` | Open streams per resource; revoke / delete / re-enroll close them at once |
+| `backend/core/internal/api/agent_hub.go` | Open streams per resource; revoke / delete / re-enroll close them at once; `pokeDetail` |
+| `backend/core/internal/api/trouble_hub.go` | Wanted + rolling-hour credit for `SetStoreDetail` while alerts fire |
 | `backend/core/internal/api/agent_auth.go` | `authAgentKey` (key → agent + resource), last-seen throttle (10 s) |
 | `backend/core/internal/api/agent_ingest.go` | Sample validation + insert (duplicates skipped), inventory cleaning, string caps |
 | `backend/core/internal/api/enrollment_tokens.go` | Admin: tokens, agent info / revoke |
@@ -299,7 +300,7 @@ browser: one WatchMetrics stream per tab (Connect) ──► stored batches + Li
 | `backend/core/internal/api/metrics_watch.go` | Connect `MetricsService.WatchMetrics` (cookie auth); watchers → `SetLive` renewals |
 | `backend/core/internal/api/timings.go` | `GET /api/config/timings` — intervals from root `.env` (one source for core + UI) |
 | `backend/proto/` `nexus/metrics/v1/metrics.proto` | Browser live stream messages (`WatchMetricsRequest` / `Response`) |
-| `backend/agent/` (own Go module) | `cmd/nexus-agent` CLI · `internal/collect` (gopsutil) · `buffer` (disk, 24 h / 50 MB, JSON lines) · `client` (gRPC: enroll, stream, polite close) · `runner` (15 s sampler + sender + live sampler, ack before delete, backoff, key reread) · `service` (systemd) · `config` · `wire` (types ↔ protobuf) |
+| `backend/agent/` (own Go module) | `cmd/nexus-agent` CLI · `internal/collect` (gopsutil) · `buffer` (disk, 24 h / 50 MB, JSON lines) · `client` (gRPC: enroll, stream, polite close) · `runner` (15 s sampler + sender + live sampler + **store-detail** sampler, ack before delete, backoff, key reread) · `service` (systemd) · `config` · `wire` (types ↔ protobuf) |
 | `frontend/src/lib/agents-api.ts`, `hooks/useAgents.ts`, `hooks/useMetrics.ts` | API calls + React Query hooks |
 | `frontend/src/lib/metrics-stream.ts`, `hooks/useTimings.ts`, `config/timings.ts` | Connect WatchMetrics client; timings defaults + React Query |
 | `frontend/src/components/providers/live-metrics-provider.tsx` | One WatchMetrics stream per tab; merges into metrics cache; page activity / idle |
@@ -320,6 +321,7 @@ browser: one WatchMetrics stream per tab (Connect) ──► stored batches + Li
 - **Agent stream** (agent 0.2.0, 2026-12-11; 0.2.1 2026-12-12): one gRPC bidirectional stream per agent on the API's normal port (HTTP/1.1 + unencrypted HTTP/2 "h2c"). A sample leaves the buffer only after the core's **ack** for its batch (stored or skipped as duplicate); no ack within 30 s → stream ended, batch resent later. A batch the core rejects (bad data) is acked as rejected and dropped, never resent. Batches stay under 900 KB (the core reads at most 1 MiB). **Revoke, delete or re-enroll closes the open stream within ~2 s** (hub), and the core rechecks the key every 60 s anyway. HTTP/2 pings on both sides (every 20 s, 15 s to answer) notice a dead peer; the journal/core log says `timeout waiting for PING response`. On stop the agent half-closes the stream, so the core logs `closed by the agent` (not `canceled`). The agent reports its version in Hello, so `agents.version` follows an in-place upgrade.
 - **Live sampler** (agent 0.3.0, 2026-12-14 / VM ✅ 2026-12-15): while a browser watches the 1h chart, the core sends `SetLive{2, 60}` on the agent stream (renewed about every 30 s while watchers remain). The agent runs a **second** collector every 2 s and sends `LiveSample` (no seq, no ack, **never** written to the disk buffer / `metric_points`). Stops on `SetLive{0}`, when the TTL expires (~60 s without renewal), or when the stream drops. Older agents ignore `SetLive` and keep reporting at 15 s only.
 - **`cpu.max`** (agent 0.4.0, Step 4b): always-on internal 2 s CPU probes (not stored). Each 15 s sample sends `cpu.usage_pct` (average) **and** `cpu.max` (peak of those probes). One extra `metric_points` row per 15 s; charts show a light “CPU max” line so short spikes keep height after reload / on 24h+.
+- **Trouble 2 s detail** (agent 0.5.0, Step 3b Piece 4): while a resource has open (firing/acked) alerts, core sends `SetStoreDetail` on the agent stream; the agent’s own detail collector samples every 2 s and **stores** via Batch (disk buffer). Caps: ~15 min continuous TTL renewals + rolling-hour credit. Resolve / silence / budget → `store detail off` → back to 15 s only. Live `SetLive` (browser watch) stays separate and is never stored.
 - **Browser live stream** (Step 4, 2026-12-15): one Connect `WatchMetrics` stream **per browser tab** (cookie session). Who counts as watching: resource detail open on the **1h** range, tab visible, and user active in the last 10 min (`PAGE_IDLE_MS`); background / idle / leave page / non-1h range → Unwatch. Empty heartbeats about every 20 s; browser treats the stream as stalled after ~45 s without a message. Live samples update the 1h chart and current-value cards only; 15 s REST poll is the fallback when the stream is unhealthy. Timings come from root `.env` via `GET /api/config/timings`.
 - **Browser connection budget (HTTP/1.1):** on plain `http://` the browser usually allows only ~**6** connections at once to the same host:port. Each open resource tab holds one long-lived `WatchMetrics` stream, so several live tabs can fill that budget and make other API calls (lists, login refresh, charts) queue. Local `:5000` over HTTP shows this; **HTTPS with HTTP/2** multiplexes many requests on one connection and mostly removes the limit. Prefer HTTPS+HTTP/2 in front of the API for any real (non-LAN) deploy.
 - **TLS / reverse proxy later:** anything put in front of the API must pass HTTP/2 (h2c or HTTPS with HTTP/2) to the core and must not buffer streams, or the agent stream breaks.
@@ -328,7 +330,7 @@ browser: one WatchMetrics stream per tab (Connect) ──► stored batches + Li
 
 ## Install the agent on a Linux host
 
-1. Build on the dev PC: `cd backend/agent && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags "-X main.version=0.4.0" -o nexus-agent ./cmd/nexus-agent` (current: **0.4.0**)
+1. Build on the dev PC: `cd backend/agent && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags "-X main.version=0.5.0" -o nexus-agent ./cmd/nexus-agent` (current: **0.5.0**)
 2. Nexus UI → Server Sites → pick the site → **Install Agent** → Create Token (optionally "Attach to existing server"). Copy the commands shown.
 3. `scp nexus-agent <user>@<host>:~`
 4. On the host: `sudo ./nexus-agent enroll --url http://192.168.88.36:5000 --token <TOKEN> --insecure-http`
@@ -371,7 +373,7 @@ Use `ssh -t` for any command with `sudo` (otherwise: `sudo: A terminal is requir
   - [x] **Piece 2:** alerts table + evaluator + `GET /api/alerts` — [plan](superpowers/plans/2026-12-17-step3b-piece2-alerts-evaluator.md) — done 2026-12-18 (owner DIY; VM `cpu.max` > 50 fired then resolved via curl).
   - [x] **Piece 3:** Alerts API + Alerts page off mocks — [plan](superpowers/plans/2026-12-18-step3b-piece3-alerts-ui.md) — done 2026-12-18 (curl ack/silence/resolve; browser shows TESTING SERVER / VM CPU max high).
   - [x] **Piece 3b:** Alert Rules page off mocks — [plan](superpowers/plans/2026-12-18-step3b-alert-rules-ui.md) — done 2026-12-18 (approach A; browser + create UI; disk `device` eval fix).
-  - [ ] **Piece 4:** Trouble 2 s detail storage — [design](superpowers/specs/2026-12-19-step3b-piece4-trouble-detail.md) · [DIY plan](superpowers/plans/2026-12-19-step3b-piece4-trouble-detail.md) (approach A).
+  - [x] **Piece 4:** Trouble 2 s detail storage — [design](superpowers/specs/2026-12-19-step3b-piece4-trouble-detail.md) · [DIY plan](superpowers/plans/2026-12-19-step3b-piece4-trouble-detail.md) — done 2026-12-19 (approach A; agent **0.5.0**; core `SetStoreDetail` + trouble hub; VM ~2 s `metric_points` while firing, ~15 s after off).
 
 **Small issues left on purpose (fix when convenient)**  
 Also tracked in [BACKLOG.md](BACKLOG.md) (find → write → fix one at a time).

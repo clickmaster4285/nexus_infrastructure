@@ -1,6 +1,6 @@
 # Step 3b Piece 4: Trouble 2 s detail storage (design)
 
-**Status:** approved 2026-12-19  
+**Status:** built 2026-12-19 (VM Done-when pass; agent 0.5.0)  
 **Approach:** **A** — core commands the agent (`SetStoreDetail` on the existing Connect stream)  
 **Plan:** [2026-12-19-step3b-piece4-trouble-detail.md](../plans/2026-12-19-step3b-piece4-trouble-detail.md)  
 **Date:** 2026-12-19

@@ -32,13 +32,13 @@
 
 | # | Task | Done when |
 |---|------|-----------|
-| 1 | Proto `SetStoreDetail` + regenerate | `go build` sees new type |
-| 2 | Core timings + `troubleWanted` hub + cap | unit-ish / compile |
-| 3 | Agent stream send/renew `SetStoreDetail` | log on/off |
-| 4 | Evaluator / resolve pokes hub | fire → poke; resolve last → stop |
-| 5 | Agent detail sampler → buffer | journal “store detail on” |
-| 6 | VM Done-when | SQL spacing + cap |
-| 7 | Docs + agent version note + commit sms | PLAN/PHASE3/STATUS |
+| 1 | Proto `SetStoreDetail` + regenerate | ✅ |
+| 2 | Core timings + `troubleWanted` hub + cap | ✅ |
+| 3 | Agent stream send/renew `SetStoreDetail` | ✅ |
+| 4 | Evaluator / resolve pokes hub | ✅ |
+| 5 | Agent detail sampler → buffer | ✅ |
+| 6 | VM Done-when | ✅ 2026-12-19 (~2 s gaps while on; ~15 s after off; agent 0.5.0) |
+| 7 | Docs + agent version note + commit sms | ✅ |
 
 ---
 
@@ -215,9 +215,9 @@ Expect many rows ~2 s apart while detail is on (mixed with 15 s points — look 
 
 ### Task 7: Docs + commit sms
 
-- [ ] Mark Piece 4 done in `PLAN.md`, `docs/PHASE3.md`, `docs/STATUS.md`, task file.
-- [ ] Note in live-connections design: Piece 4 built.
-- [ ] Commit sms (example):
+- [x] Mark Piece 4 done in `PLAN.md`, `docs/PHASE3.md`, `docs/STATUS.md`, task file.
+- [x] Note in live-connections design: Piece 4 built.
+- [x] Commit sms:
 
 ```
 feat(agent,core): store 2s metric detail while alerts fire (3b piece 4)
