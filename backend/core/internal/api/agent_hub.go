@@ -9,6 +9,7 @@ import "sync"
 type agentStream struct {
 	closed      chan struct{}
 	liveChanged chan struct{}
+	detailChanged chan struct{}
 }
 
 // agentHub knows which gRPC streams are open for each resource, so that a
@@ -30,13 +31,12 @@ func newAgentHub() *agentHub {
 var agentStreams = newAgentHub()
 
 // register adds a stream for resourceID. closed is closed by closeResource;
-// liveChanged receives a coalesced signal when browser live demand may have
-// changed (Task 3); unregister removes the stream when it ends and is safe
-// to call twice or after closeResource.
-func (h *agentHub) register(resourceID string) (closed <-chan struct{}, liveChanged <-chan struct{}, unregister func()) {
+// liveChanged / detailChanged coalesce poke signals for SetLive / SetStoreDetail.
+func (h *agentHub) register(resourceID string) (closed <-chan struct{}, liveChanged <-chan struct{}, detailChanged <-chan struct{}, unregister func()) {
 	s := &agentStream{
-		closed:      make(chan struct{}),
-		liveChanged: make(chan struct{}, 1),
+		closed:        make(chan struct{}),
+		liveChanged:   make(chan struct{}, 1),
+		detailChanged: make(chan struct{}, 1),
 	}
 	h.mu.Lock()
 	set := h.streams[resourceID]
@@ -47,12 +47,12 @@ func (h *agentHub) register(resourceID string) (closed <-chan struct{}, liveChan
 	set[s] = struct{}{}
 	h.mu.Unlock()
 
-	return s.closed, s.liveChanged, func() {
+	return s.closed, s.liveChanged, s.detailChanged, func() {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		set := h.streams[resourceID]
 		if _, ok := set[s]; !ok {
-			return // already closed by closeResource, or unregistered before
+			return
 		}
 		delete(set, s)
 		if len(set) == 0 {
@@ -69,6 +69,18 @@ func (h *agentHub) pokeLive(resourceID string) {
 	for s := range h.streams[resourceID] {
 		select {
 		case s.liveChanged <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// pokeDetail wakes every open stream of resourceID so it can send SetStoreDetail on or off.
+func (h *agentHub) pokeDetail(resourceID string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for s := range h.streams[resourceID] {
+		select {
+		case s.detailChanged <- struct{}{}:
 		default:
 		}
 	}

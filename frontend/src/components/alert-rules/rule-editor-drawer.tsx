@@ -155,7 +155,7 @@ function validate(draft: RuleEditorDraft): { basics: Record<string, string>; con
 
   const notifications: NotificationPolicyErrors = {};
   if (draft.notifications.channels.length === 0) notifications.channels = "Pick at least one channel.";
-  if (draft.notifications.recipients.length === 0) notifications.recipients = "Add at least one recipient.";
+  // Recipients optional until notification delivery is wired (alerts fire without them today).
 
   return { basics, condition, target, notifications };
 }
@@ -230,7 +230,7 @@ export function RuleEditorDrawer({ state, hosts = [], onSave, onClose }: RuleEdi
     if (index === 0) return !errors.basics.name;
     if (index === 1) return !errors.condition.metric && !errors.condition.value && !errors.condition.secondCondition;
     if (index === 2) return !errors.target.target;
-    return !errors.notifications.channels && !errors.notifications.recipients;
+    return !errors.notifications.channels;
   };
 
   const goNext = () => {

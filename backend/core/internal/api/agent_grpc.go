@@ -79,7 +79,7 @@ func (s *agentService) Connect(ctx context.Context, stream *connect.BidiStream[a
 	// once more after registering closes the gap where a revoke lands between
 	// the first check and register (it would otherwise wait for the recheck).
 	rid := id.ResourceID.String()
-	closed, liveChanged, unregister := agentStreams.register(rid)
+	closed, liveChanged, detailChanged, unregister := agentStreams.register(rid)
 	defer unregister()
 	if _, err := streamAuth(ctx, q, key); err != nil {
 		return err
@@ -115,9 +115,45 @@ func (s *agentService) Connect(ctx context.Context, stream *connect.BidiStream[a
 		return nil
 	}
 
+	detailOn := false
+	sendDetail := func() error {
+		if troubleState.Wanted(rid) {
+			if err := stream.Send(&agentv1.ServerMessage{Msg: &agentv1.ServerMessage_SetStoreDetail{
+				SetStoreDetail: &agentv1.SetStoreDetail{
+					IntervalSeconds: troubleDetailIntervalSeconds,
+					TtlSeconds:      troubleDetailTTLSeconds,
+				},
+			}}); err != nil {
+				return err
+			}
+			if !detailOn {
+				log.Printf("agent stream: %s store detail on (every %ds)", id.AgentID, troubleDetailIntervalSeconds)
+				detailOn = true
+			}
+			// Count this renew window toward the hourly cap.
+			troubleState.Credit(rid, int(troubleDetailRenewEvery/time.Second))
+			return nil
+		}
+		if detailOn {
+			if err := stream.Send(&agentv1.ServerMessage{Msg: &agentv1.ServerMessage_SetStoreDetail{
+				SetStoreDetail: &agentv1.SetStoreDetail{}, // interval 0 = stop
+			}}); err != nil {
+				return err
+			}
+			log.Printf("agent stream: %s store detail off", id.AgentID)
+			detailOn = false
+		}
+		return nil
+	}
+
 	// Right after register: a watcher may already be open (agent reconnect).
 	if err := sendLive(); err != nil {
 		log.Printf("agent stream: %s ended while sending SetLive: %v", id.AgentID, err)
+		return err
+	}
+
+	if err := sendDetail(); err != nil {
+		log.Printf("agent stream: %s ended while sending SetStoreDetail: %v", id.AgentID, err)
 		return err
 	}
 
@@ -147,6 +183,8 @@ func (s *agentService) Connect(ctx context.Context, stream *connect.BidiStream[a
 	defer recheck.Stop()
 	liveRenew := time.NewTicker(liveRenewEvery)
 	defer liveRenew.Stop()
+	detailRenew := time.NewTicker(troubleDetailRenewEvery)
+	defer detailRenew.Stop()
 
 	var lastLiveBadLog time.Time
 
@@ -167,6 +205,21 @@ func (s *agentService) Connect(ctx context.Context, stream *connect.BidiStream[a
 			}
 			if err := sendLive(); err != nil {
 				log.Printf("agent stream: %s ended while renewing SetLive: %v", id.AgentID, err)
+				return err
+			}
+			continue
+		case <-detailChanged:
+			if err := sendDetail(); err != nil {
+				log.Printf("agent stream: %s ended while sending SetStoreDetail: %v", id.AgentID, err)
+				return err
+			}
+			continue
+		case <-detailRenew.C:
+			if !detailOn {
+				continue
+			}
+			if err := sendDetail(); err != nil {
+				log.Printf("agent stream: %s ended while renewing SetStoreDetail: %v", id.AgentID, err)
 				return err
 			}
 			continue
@@ -216,6 +269,12 @@ func (s *agentService) Connect(ctx context.Context, stream *connect.BidiStream[a
 				log.Printf("agent stream: %s ended while sending SetLive: %v", id.AgentID, err)
 				return err
 			}
+			
+			if err := sendDetail(); err != nil {
+				log.Printf("agent stream: %s ended while sending SetStoreDetail: %v", id.AgentID, err)
+				return err
+			}
+
 		case *agentv1.AgentMessage_Batch:
 			ack, err := storeBatch(ctx, q, id, m.Batch)
 			if err != nil {

@@ -94,18 +94,20 @@ func evaluateRule(ctx context.Context, q *sqlc.Queries, rule sqlc.AlertRule, mu 
 func maybeOpenOrTouch(ctx context.Context, q *sqlc.Queries, rule sqlc.AlertRule, value float64) error {
 	existing, err := q.GetOpenAlertByRule(ctx, rule.ID)
 	if err == nil {
-		// Silence expired while still bad → back to firing.
 		if existing.Status == "silenced" && existing.SilencedUntil.Valid && time.Now().After(existing.SilencedUntil.Time) {
 			_, err = q.UnsilenceToFiring(ctx, sqlc.UnsilenceToFiringParams{
 				ID:    existing.ID,
 				Value: value,
 			})
-			return err
+		} else {
+			_, err = q.TouchOpenAlert(ctx, sqlc.TouchOpenAlertParams{
+				ID:    existing.ID,
+				Value: value,
+			})
 		}
-		_, err = q.TouchOpenAlert(ctx, sqlc.TouchOpenAlertParams{
-			ID:    existing.ID,
-			Value: value,
-		})
+		if err == nil {
+			troubleState.Sync(ctx, q, rule.ResourceID)
+		}
 		return err
 	}
 	if err != pgx.ErrNoRows {
@@ -119,6 +121,9 @@ func maybeOpenOrTouch(ctx context.Context, q *sqlc.Queries, rule sqlc.AlertRule,
 		Threshold:  rule.Threshold,
 		Value:      value,
 	})
+	if err == nil {
+		troubleState.Sync(ctx, q, rule.ResourceID)
+	}
 	return err
 }
 
@@ -135,5 +140,8 @@ func maybeResolve(ctx context.Context, q *sqlc.Queries, rule sqlc.AlertRule, val
 		ID:    existing.ID,
 		Value: value,
 	})
+	if err == nil {
+		troubleState.Sync(ctx, q, rule.ResourceID)
+	}
 	return err
 }

@@ -87,6 +87,20 @@ func (q *Queries) AssignAlert(ctx context.Context, arg AssignAlertParams) (Alert
 	return i, err
 }
 
+const countOpenTroubleAlerts = `-- name: CountOpenTroubleAlerts :one
+SELECT count(*)::bigint AS n
+FROM alerts
+WHERE resource_id = $1
+  AND status IN ('firing', 'acknowledged')
+`
+
+func (q *Queries) CountOpenTroubleAlerts(ctx context.Context, resourceID pgtype.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countOpenTroubleAlerts, resourceID)
+	var n int64
+	err := row.Scan(&n)
+	return n, err
+}
+
 const getAlert = `-- name: GetAlert :one
 SELECT id, rule_id, resource_id, status, severity, metric_name, threshold, value, opened_at, resolved_at, updated_at, acknowledged_at, acknowledged_by, assignee, silenced_until, resolved_by FROM alerts
 WHERE id = $1

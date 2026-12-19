@@ -13,6 +13,14 @@ import (
 // Vars (not consts) so scratch tests can shorten renew/heartbeat. The browser
 // loads the same values from GET /api/config/timings (React Query cache).
 var (
+	// TROUBLE_DETAIL_INTERVAL_SECONDS — store detail sample rate while armed (SetStoreDetail).
+	troubleDetailIntervalSeconds uint32 = 2
+	// TROUBLE_DETAIL_TTL_SECONDS — agent stops detail if no SetStoreDetail renewal.
+	troubleDetailTTLSeconds uint32 = 60
+	// TROUBLE_DETAIL_RENEW_EVERY_SECONDS — how often core re-sends SetStoreDetail.
+	troubleDetailRenewEvery = 30 * time.Second
+	// TROUBLE_DETAIL_MAX_SECONDS_PER_HOUR — hard cap of detail time per resource per rolling hour.
+	troubleDetailMaxSecondsPerHour = 15 * 60
 	// LIVE_INTERVAL_SECONDS — how often the agent samples while watched (SetLive).
 	liveIntervalSeconds uint32 = 2
 	// LIVE_TTL_SECONDS — agent stops live by itself if no SetLive renewal.
@@ -33,6 +41,10 @@ var (
 // LoadTimings reads timing env vars into the package vars. Must run after
 // godotenv.Load in cmd/server (init would run too early and ignore .env).
 func LoadTimings() {
+	troubleDetailIntervalSeconds = envUint32("TROUBLE_DETAIL_INTERVAL_SECONDS", troubleDetailIntervalSeconds)
+	troubleDetailTTLSeconds = envUint32("TROUBLE_DETAIL_TTL_SECONDS", troubleDetailTTLSeconds)
+	troubleDetailRenewEvery = envSeconds("TROUBLE_DETAIL_RENEW_EVERY_SECONDS", troubleDetailRenewEvery)
+	troubleDetailMaxSecondsPerHour = envInt("TROUBLE_DETAIL_MAX_SECONDS_PER_HOUR", troubleDetailMaxSecondsPerHour)
 	liveIntervalSeconds = envUint32("LIVE_INTERVAL_SECONDS", liveIntervalSeconds)
 	liveTTLSeconds = envUint32("LIVE_TTL_SECONDS", liveTTLSeconds)
 	liveRenewEvery = envSeconds("LIVE_RENEW_EVERY_SECONDS", liveRenewEvery)

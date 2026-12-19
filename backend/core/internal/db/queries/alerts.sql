@@ -75,3 +75,10 @@ UPDATE alerts SET
     updated_at = now()
 WHERE id = $1 AND status = 'silenced'
 RETURNING *;
+
+
+-- name: CountOpenTroubleAlerts :one
+SELECT count(*)::bigint AS n
+FROM alerts
+WHERE resource_id = $1
+  AND status IN ('firing', 'acknowledged');

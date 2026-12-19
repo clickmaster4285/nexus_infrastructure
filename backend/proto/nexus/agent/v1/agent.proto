@@ -103,11 +103,12 @@ message Ack {
   string reason = 6;
 }
 
-// Core -> agent. An agent older than 0.3.0 ignores SetLive (unknown field).
+// Core -> agent. Older agents ignore unknown fields (SetLive / SetStoreDetail).
 message ServerMessage {
   oneof msg {
     Ack ack = 1;
     SetLive set_live = 2;
+    SetStoreDetail set_store_detail = 3;
   }
 }
 
@@ -115,6 +116,15 @@ message ServerMessage {
 // stops by itself if no renewal arrives within ttl_seconds, or when the
 // stream ends, so a crashed core or browser can't leave it sampling.
 message SetLive {
+  uint32 interval_seconds = 1;
+  uint32 ttl_seconds = 2;
+}
+
+
+// Start, renew or stop trouble detail storage. interval_seconds 0 = stop.
+// Samples go through Batch / disk buffer (stored), not LiveSample.
+// Agent stops if no renewal within ttl_seconds, or when the stream ends.
+message SetStoreDetail {
   uint32 interval_seconds = 1;
   uint32 ttl_seconds = 2;
 }

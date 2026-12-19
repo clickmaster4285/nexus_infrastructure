@@ -821,13 +821,14 @@ func (x *Ack) GetReason() string {
 	return ""
 }
 
-// Core -> agent. An agent older than 0.3.0 ignores SetLive (unknown field).
+// Core -> agent. Older agents ignore unknown fields (SetLive / SetStoreDetail).
 type ServerMessage struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Msg:
 	//
 	//	*ServerMessage_Ack
 	//	*ServerMessage_SetLive
+	//	*ServerMessage_SetStoreDetail
 	Msg           isServerMessage_Msg `protobuf_oneof:"msg"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -888,6 +889,15 @@ func (x *ServerMessage) GetSetLive() *SetLive {
 	return nil
 }
 
+func (x *ServerMessage) GetSetStoreDetail() *SetStoreDetail {
+	if x != nil {
+		if x, ok := x.Msg.(*ServerMessage_SetStoreDetail); ok {
+			return x.SetStoreDetail
+		}
+	}
+	return nil
+}
+
 type isServerMessage_Msg interface {
 	isServerMessage_Msg()
 }
@@ -900,9 +910,15 @@ type ServerMessage_SetLive struct {
 	SetLive *SetLive `protobuf:"bytes,2,opt,name=set_live,json=setLive,proto3,oneof"`
 }
 
+type ServerMessage_SetStoreDetail struct {
+	SetStoreDetail *SetStoreDetail `protobuf:"bytes,3,opt,name=set_store_detail,json=setStoreDetail,proto3,oneof"`
+}
+
 func (*ServerMessage_Ack) isServerMessage_Msg() {}
 
 func (*ServerMessage_SetLive) isServerMessage_Msg() {}
+
+func (*ServerMessage_SetStoreDetail) isServerMessage_Msg() {}
 
 // Start, renew or stop live sampling. interval_seconds 0 = stop. The agent
 // stops by itself if no renewal arrives within ttl_seconds, or when the
@@ -953,6 +969,61 @@ func (x *SetLive) GetIntervalSeconds() uint32 {
 }
 
 func (x *SetLive) GetTtlSeconds() uint32 {
+	if x != nil {
+		return x.TtlSeconds
+	}
+	return 0
+}
+
+// Start, renew or stop trouble detail storage. interval_seconds 0 = stop.
+// Samples go through Batch / disk buffer (stored), not LiveSample.
+// Agent stops if no renewal within ttl_seconds, or when the stream ends.
+type SetStoreDetail struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	IntervalSeconds uint32                 `protobuf:"varint,1,opt,name=interval_seconds,json=intervalSeconds,proto3" json:"interval_seconds,omitempty"`
+	TtlSeconds      uint32                 `protobuf:"varint,2,opt,name=ttl_seconds,json=ttlSeconds,proto3" json:"ttl_seconds,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *SetStoreDetail) Reset() {
+	*x = SetStoreDetail{}
+	mi := &file_nexus_agent_v1_agent_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetStoreDetail) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetStoreDetail) ProtoMessage() {}
+
+func (x *SetStoreDetail) ProtoReflect() protoreflect.Message {
+	mi := &file_nexus_agent_v1_agent_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetStoreDetail.ProtoReflect.Descriptor instead.
+func (*SetStoreDetail) Descriptor() ([]byte, []int) {
+	return file_nexus_agent_v1_agent_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *SetStoreDetail) GetIntervalSeconds() uint32 {
+	if x != nil {
+		return x.IntervalSeconds
+	}
+	return 0
+}
+
+func (x *SetStoreDetail) GetTtlSeconds() uint32 {
 	if x != nil {
 		return x.TtlSeconds
 	}
@@ -1027,12 +1098,17 @@ const file_nexus_agent_v1_agent_proto_rawDesc = "" +
 	"duplicates\x12\x18\n" +
 	"\adropped\x18\x04 \x01(\rR\adropped\x12\x1a\n" +
 	"\brejected\x18\x05 \x01(\bR\brejected\x12\x16\n" +
-	"\x06reason\x18\x06 \x01(\tR\x06reason\"u\n" +
+	"\x06reason\x18\x06 \x01(\tR\x06reason\"\xc1\x01\n" +
 	"\rServerMessage\x12'\n" +
 	"\x03ack\x18\x01 \x01(\v2\x13.nexus.agent.v1.AckH\x00R\x03ack\x124\n" +
-	"\bset_live\x18\x02 \x01(\v2\x17.nexus.agent.v1.SetLiveH\x00R\asetLiveB\x05\n" +
+	"\bset_live\x18\x02 \x01(\v2\x17.nexus.agent.v1.SetLiveH\x00R\asetLive\x12J\n" +
+	"\x10set_store_detail\x18\x03 \x01(\v2\x1e.nexus.agent.v1.SetStoreDetailH\x00R\x0esetStoreDetailB\x05\n" +
 	"\x03msg\"U\n" +
 	"\aSetLive\x12)\n" +
+	"\x10interval_seconds\x18\x01 \x01(\rR\x0fintervalSeconds\x12\x1f\n" +
+	"\vttl_seconds\x18\x02 \x01(\rR\n" +
+	"ttlSeconds\"\\\n" +
+	"\x0eSetStoreDetail\x12)\n" +
 	"\x10interval_seconds\x18\x01 \x01(\rR\x0fintervalSeconds\x12\x1f\n" +
 	"\vttl_seconds\x18\x02 \x01(\rR\n" +
 	"ttlSeconds2\xa3\x01\n" +
@@ -1052,7 +1128,7 @@ func file_nexus_agent_v1_agent_proto_rawDescGZIP() []byte {
 	return file_nexus_agent_v1_agent_proto_rawDescData
 }
 
-var file_nexus_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
+var file_nexus_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_nexus_agent_v1_agent_proto_goTypes = []any{
 	(*Value)(nil),          // 0: nexus.agent.v1.Value
 	(*Sample)(nil),         // 1: nexus.agent.v1.Sample
@@ -1067,6 +1143,7 @@ var file_nexus_agent_v1_agent_proto_goTypes = []any{
 	(*Ack)(nil),            // 10: nexus.agent.v1.Ack
 	(*ServerMessage)(nil),  // 11: nexus.agent.v1.ServerMessage
 	(*SetLive)(nil),        // 12: nexus.agent.v1.SetLive
+	(*SetStoreDetail)(nil), // 13: nexus.agent.v1.SetStoreDetail
 }
 var file_nexus_agent_v1_agent_proto_depIdxs = []int32{
 	0,  // 0: nexus.agent.v1.Sample.values:type_name -> nexus.agent.v1.Value
@@ -1080,15 +1157,16 @@ var file_nexus_agent_v1_agent_proto_depIdxs = []int32{
 	1,  // 8: nexus.agent.v1.LiveSample.samples:type_name -> nexus.agent.v1.Sample
 	10, // 9: nexus.agent.v1.ServerMessage.ack:type_name -> nexus.agent.v1.Ack
 	12, // 10: nexus.agent.v1.ServerMessage.set_live:type_name -> nexus.agent.v1.SetLive
-	4,  // 11: nexus.agent.v1.AgentService.Enroll:input_type -> nexus.agent.v1.EnrollRequest
-	8,  // 12: nexus.agent.v1.AgentService.Connect:input_type -> nexus.agent.v1.AgentMessage
-	5,  // 13: nexus.agent.v1.AgentService.Enroll:output_type -> nexus.agent.v1.EnrollResponse
-	11, // 14: nexus.agent.v1.AgentService.Connect:output_type -> nexus.agent.v1.ServerMessage
-	13, // [13:15] is the sub-list for method output_type
-	11, // [11:13] is the sub-list for method input_type
-	11, // [11:11] is the sub-list for extension type_name
-	11, // [11:11] is the sub-list for extension extendee
-	0,  // [0:11] is the sub-list for field type_name
+	13, // 11: nexus.agent.v1.ServerMessage.set_store_detail:type_name -> nexus.agent.v1.SetStoreDetail
+	4,  // 12: nexus.agent.v1.AgentService.Enroll:input_type -> nexus.agent.v1.EnrollRequest
+	8,  // 13: nexus.agent.v1.AgentService.Connect:input_type -> nexus.agent.v1.AgentMessage
+	5,  // 14: nexus.agent.v1.AgentService.Enroll:output_type -> nexus.agent.v1.EnrollResponse
+	11, // 15: nexus.agent.v1.AgentService.Connect:output_type -> nexus.agent.v1.ServerMessage
+	14, // [14:16] is the sub-list for method output_type
+	12, // [12:14] is the sub-list for method input_type
+	12, // [12:12] is the sub-list for extension type_name
+	12, // [12:12] is the sub-list for extension extendee
+	0,  // [0:12] is the sub-list for field type_name
 }
 
 func init() { file_nexus_agent_v1_agent_proto_init() }
@@ -1105,6 +1183,7 @@ func file_nexus_agent_v1_agent_proto_init() {
 	file_nexus_agent_v1_agent_proto_msgTypes[11].OneofWrappers = []any{
 		(*ServerMessage_Ack)(nil),
 		(*ServerMessage_SetLive)(nil),
+		(*ServerMessage_SetStoreDetail)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -1112,7 +1191,7 @@ func file_nexus_agent_v1_agent_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_nexus_agent_v1_agent_proto_rawDesc), len(file_nexus_agent_v1_agent_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   13,
+			NumMessages:   14,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

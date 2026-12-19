@@ -1,6 +1,6 @@
 # Backlog — fix later, one at a time
 
-_Last updated: 2026-12-17 (minor #10 reconnect resync)_
+_Last updated: 2026-12-19 (agent remote/auto update)_
 
 How we use this file:
 
@@ -18,7 +18,12 @@ Related lists (don’t duplicate everything — link instead):
 
 ## Open
 
-_(none — Step 4 review leftovers cleared; next is live connections **4b**)_
+### Agent update from UI / auto-update when a new version ships
+
+- **Wanted:** From the frontend, update the agent on **one** server or **all** enrolled servers; when a new agent version is published, agents should pull the new binary (and restart) without a manual `scp` + `systemctl restart` on each host.
+- **Today:** Upgrade is manual — build on the PC, `scp` to the host, `install` to `/usr/local/bin`, restart systemd ([PHASE3.md](PHASE3.md) “Upgrade an existing agent”).
+- **Rough shape (later):** core hosts versioned binaries (or a download URL); UI action “Update this agent” / “Update all”; agent receives an update command (or checks version on connect), downloads, verifies, replaces binary, restarts. Keep enroll key/config/buffer across upgrades.
+- **Found:** 2026-12-19 (Piece 4 deploy — operator still hand-copies binaries to the VM).
 
 ---
 

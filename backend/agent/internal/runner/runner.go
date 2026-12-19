@@ -85,13 +85,15 @@ func Run(ctx context.Context, cfg config.Config, c *client.Client, col *collect.
 	peak := collect.NewCPUPeak()
 	go peak.Run(ctx) // always-on 2 s probes → cpu.max on each 15 s sample (Step 4b)
 	// Separate collector for live sampling so 15 s stored rates never shift.
-	return newAgent(cfg, c, col, collect.NewCollector(), inv, version, peak).run(ctx)
+	return newAgent(cfg, c, col, collect.NewCollector(), collect.NewCollector(), inv, version, peak).run(ctx)
 }
 
 type agent struct {
 	c        *client.Client
 	col      sampler
 	liveCol  sampler // own counters for 2 s live samples (Task 4)
+	detailCol sampler // own counters for 2 s store-detail samples
+	detailCtl chan *agentv1.SetStoreDetail
 	inv      func(context.Context) wire.Inventory
 	version  string
 	interval time.Duration
@@ -113,8 +115,7 @@ type agent struct {
 	invSent time.Time
 }
 
-func newAgent(cfg config.Config, c *client.Client, col, liveCol sampler, inv func(context.Context) wire.Inventory, version string, peak *collect.CPUPeak) *agent {
-	interval := time.Duration(cfg.IntervalSeconds) * time.Second
+func newAgent(cfg config.Config, c *client.Client, col, liveCol, detailCol sampler, inv func(context.Context) wire.Inventory, version string, peak *collect.CPUPeak) *agent {	interval := time.Duration(cfg.IntervalSeconds) * time.Second
 	if interval <= 0 {
 		interval = defaultIntervalS * time.Second
 	}
@@ -122,7 +123,15 @@ func newAgent(cfg config.Config, c *client.Client, col, liveCol sampler, inv fun
 		interval = intervalOverride
 	}
 	return &agent{
-		c: c, col: col, liveCol: liveCol, inv: inv, version: version, interval: interval, peak: peak,
+		c: c, 
+		col: col,
+		 liveCol: liveCol,
+		 detailCol: detailCol,
+		 detailCtl: make(chan *agentv1.SetStoreDetail, 1), 
+		 inv: inv, 
+		 version: version,
+		  interval: interval,
+		   peak: peak,
 		wake:    make(chan struct{}, 1),
 		liveCtl: make(chan *agentv1.SetLive, 1),
 		liveOut: make(chan wire.Sample, 4),
@@ -137,10 +146,14 @@ func (a *agent) run(ctx context.Context) error {
 		a.q.Store(q)
 	}
 	var wg sync.WaitGroup
-	wg.Add(2)
+	wg.Add(3)
 	go func() {
 		defer wg.Done()
 		a.sender(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		a.detailSampler(ctx)
 	}()
 	go func() {
 		defer wg.Done()
@@ -410,6 +423,7 @@ func (a *agent) session(ctx context.Context, backoff *time.Duration) error {
 	// LIFO: stop accepting SetLive → close stream → turn live off.
 	// So a late SetLive after Unwatch cannot re-arm sampling until TTL.
 	defer a.offerLive(&agentv1.SetLive{})
+	defer a.offerDetail(&agentv1.SetStoreDetail{})
 	defer st.Close()
 	defer close(done)
 	go func() {
@@ -428,6 +442,18 @@ func (a *agent) session(ctx context.Context, backoff *time.Duration) error {
 					a.offerLive(&agentv1.SetLive{
 						IntervalSeconds: sl.GetIntervalSeconds(),
 						TtlSeconds:      sl.GetTtlSeconds(),
+					})
+				}
+				continue
+			}
+			if sd := m.GetSetStoreDetail(); sd != nil {
+				select {
+				case <-done:
+					return
+				default:
+					a.offerDetail(&agentv1.SetStoreDetail{
+						IntervalSeconds: sd.GetIntervalSeconds(),
+						TtlSeconds:      sd.GetTtlSeconds(),
 					})
 				}
 				continue

@@ -145,6 +145,7 @@ func handleAcknowledgeAlert(pool *pgxpool.Pool) http.HandlerFunc {
 			http.Error(w, "could not acknowledge alert", http.StatusInternalServerError)
 			return
 		}
+		troubleState.Sync(r.Context(), q, alert.ResourceID)
 		writeJSON(w, http.StatusOK, alertToPublic(alert, "", ""))
 	}
 }
@@ -179,6 +180,7 @@ func handleResolveAlert(pool *pgxpool.Pool) http.HandlerFunc {
 			http.Error(w, "could not resolve alert", http.StatusInternalServerError)
 			return
 		}
+		troubleState.Sync(r.Context(), q, resolved.ResourceID)
 		writeJSON(w, http.StatusOK, alertToPublic(resolved, "", ""))
 	}
 }
@@ -213,6 +215,7 @@ func handleAssignAlert(pool *pgxpool.Pool) http.HandlerFunc {
 			http.Error(w, "could not assign alert", http.StatusInternalServerError)
 			return
 		}
+		troubleState.Sync(r.Context(), q, alert.ResourceID)
 		writeJSON(w, http.StatusOK, alertToPublic(alert, "", ""))
 	}
 }
@@ -244,6 +247,7 @@ func handleSilenceAlert(pool *pgxpool.Pool) http.HandlerFunc {
 			http.Error(w, "could not silence alert", http.StatusInternalServerError)
 			return
 		}
+		troubleState.Sync(r.Context(), q, alert.ResourceID)
 		writeJSON(w, http.StatusOK, alertToPublic(alert, "", ""))
 	}
 }
