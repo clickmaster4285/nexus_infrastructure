@@ -10,4 +10,4 @@
 
 - [x] **1** `frontend/src/lib/alert-rules-api.ts` — list/create/patch/delete
 - [x] **2** Swap `useAlertRules` to API; map to mock `AlertRule` shape (Threshold only; empty fire history / notifications)
-- [ ] **3** Browser check + docs + commit sms
+- [x] **3** Browser check (real VM rules + create); disk evaluator device fix; docs

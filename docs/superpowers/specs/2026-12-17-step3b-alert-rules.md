@@ -259,4 +259,4 @@ Browser check: Alerts shows TESTING SERVER / VM CPU max high (resolved count mat
 
 **Piece 3b:** Alert Rules page off mocks (`useAlertRules` → `/api/alert-rules`) — [plan](../plans/2026-12-18-step3b-alert-rules-ui.md) (approach A).
 
-**Piece 4:** Trouble window: agent stores 2 s samples while rule breached, hard cap (live connections design).
+**Piece 4:** Trouble window: agent stores 2 s samples while rule breached, hard cap — [task](../plans/2026-12-18-step3b-piece4-trouble-detail.md) (approach A/B/C TBD).
