@@ -17,12 +17,24 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   CURRENT_USER_NAME, INCIDENT_PEOPLE, ON_CALL, STATUS_ORDER, durationMinutes, formatMinutes, isOpenIncident,
-  linkedAlerts, severityRank, type Incident, type IncidentStatus,
+  severityRank, type Incident, type IncidentStatus,
 } from "@/mocks/incidents";
 import { useIncidents } from "@/hooks/useIncidents";
+import { getIncident } from "@/lib/incidents-api";
 import { getRunbookForIncident } from "@/mocks/runbooks";
 import { fullTimestamp, timeAgo } from "@/mocks/logs";
 import { cn } from "@/lib/utils";
+
+function mapDetailTimeline(
+  entries: { id: string; at: string; type: string; author: string; text: string }[],
+): Incident["timeline"] {
+  const allowed = new Set(["created", "acknowledged", "update", "escalated", "resolved"]);
+  return entries.map((e) => {
+    const epochMs = Date.parse(e.at) || Date.now();
+    const type = (allowed.has(e.type) ? e.type : "update") as Incident["timeline"][number]["type"];
+    return { id: e.id, at: e.at, epochMs, type, author: e.author, text: e.text };
+  });
+}
 
 const TIMELINE_META: Record<string, { icon: LucideIcon; tone: string; label: string }> = {
   created: { icon: Siren, tone: "bg-red-100 text-red-600 dark:bg-red-500/15 dark:text-red-400", label: "Declared" },
@@ -31,8 +43,6 @@ const TIMELINE_META: Record<string, { icon: LucideIcon; tone: string; label: str
   escalated: { icon: ChevronsUp, tone: "bg-orange-100 text-orange-700 dark:bg-orange-500/15 dark:text-orange-400", label: "Escalated" },
   resolved: { icon: CheckCircle2, tone: "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-400", label: "Resolved" },
 };
-
-const ALERT_SEVERITY_DOT: Record<string, string> = { critical: "oklch(0.5771 0.2152 27.33)", warning: "oklch(0.6658 0.1574 58.32)", info: "oklch(0.6231 0.188 259.81)" };
 
 /** Re-render on an interval so "2h 14m" style durations stay live. */
 function useNow(intervalMs: number): number {
@@ -73,6 +83,7 @@ export function IncidentDetail({ incidentId }: { incidentId: string }) {
   const [updateDraft, setUpdateDraft] = useState("");
   const [updateType, setUpdateType] = useState<"update" | "note" | "status">("update");
   const [toast, setToast] = useState<string | null>(null);
+  const [detailOverride, setDetailOverride] = useState<Incident | null>(null);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -100,7 +111,45 @@ export function IncidentDetail({ incidentId }: { incidentId: string }) {
     else router.push("/operations/incidents");
   }, [router]);
 
-  const incident = useMemo(() => incidents.find((item) => item.id === incidentId) ?? null, [incidents, incidentId]);
+  useEffect(() => {
+    let cancelled = false;
+    setDetailOverride(null);
+    void getIncident(incidentId)
+      .then((row) => {
+        if (cancelled) return;
+        setDetailOverride({
+          id: row.id,
+          title: row.title,
+          severity: row.severity,
+          status: row.status,
+          commander: row.commander,
+          assignee: row.assignee || null,
+          team: row.team,
+          affectedServices: row.affectedServices ?? [],
+          affectedHosts: row.affectedHosts ?? [],
+          linkedAlertIds: row.linkedAlertIds ?? [],
+          impact: row.impact,
+          startedAt: row.startedAt,
+          acknowledgedAt: row.acknowledgedAt,
+          resolvedAt: row.resolvedAt,
+          rootCause: row.rootCause || "Under investigation.",
+          timeline: mapDetailTimeline(row.timeline ?? []),
+          postmortem: { status: "None", summary: "", rootCause: "", impact: "", actionItems: [] },
+          tags: row.tags ?? [],
+        });
+      })
+      .catch(() => {
+        if (!cancelled) setDetailOverride(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [incidentId]);
+
+  const incident = useMemo(() => {
+    if (detailOverride && detailOverride.id === incidentId) return detailOverride;
+    return incidents.find((item) => item.id === incidentId) ?? null;
+  }, [detailOverride, incidents, incidentId]);
   const linkedRunbook = useMemo(() => (incident ? getRunbookForIncident(incident.id) : null), [incident]);
 
   const chronological = useMemo(() => [...incidents].sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt)), [incidents]);
@@ -209,7 +258,7 @@ export function IncidentDetail({ incidentId }: { incidentId: string }) {
   const startedMs = Date.parse(incident.startedAt);
   const durationMin = durationMinutes(incident, now);
   const statusIndex = STATUS_ORDER.indexOf(incident.status);
-  const linked = linkedAlerts(incident);
+  const linkedIds = incident.linkedAlertIds;
   const pmDone = incident.postmortem.actionItems.filter((item) => item.done).length;
   const pmTotal = incident.postmortem.actionItems.length;
 
@@ -390,7 +439,7 @@ export function IncidentDetail({ incidentId }: { incidentId: string }) {
             title="Linked Alerts"
             actions={
               <div className="flex items-center gap-1.5">
-                <span className="rounded-full bg-muted px-2 py-1 text-[0.75rem] font-semibold tabular-nums text-muted-foreground">{linked.length} linked</span>
+                <span className="rounded-full bg-muted px-2 py-1 text-[0.75rem] font-semibold tabular-nums text-muted-foreground">{linkedIds.length} linked</span>
                 <AlertMenu
                   label="Linked alerts options"
                   trigger={kebabButton("Linked alerts options")}
@@ -399,19 +448,18 @@ export function IncidentDetail({ incidentId }: { incidentId: string }) {
               </div>
             }
           >
-            {linked.length === 0 ? (
+            {linkedIds.length === 0 ? (
               <p className="text-[0.8125rem] text-muted-foreground">No alerts linked to this incident.</p>
             ) : (
               <ul className="flex flex-col divide-y divide-border/70">
-                {linked.map((alert) => (
-                  <li key={alert.id}>
-                    <Link href={`/operations/alerts?alert=${alert.id}`} className="flex items-center gap-3 rounded-md py-2.5 transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                      <i aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: ALERT_SEVERITY_DOT[alert.severity] }} />
+                {linkedIds.map((alertId) => (
+                  <li key={alertId}>
+                    <Link href={`/operations/alerts?alert=${alertId}`} className="flex items-center gap-3 rounded-md py-2.5 transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                      <i aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rounded-full bg-red-600" />
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[0.8125rem] font-medium text-foreground" title={alert.name}>{alert.name}</span>
-                        <span className="mt-0.5 block font-mono text-[0.75rem] text-muted-foreground">{alert.id} · {alert.host} · {timeAgo(alert.epochMs)}</span>
+                        <span className="block truncate font-mono text-[0.8125rem] font-medium text-foreground" title={alertId}>{alertId}</span>
+                        <span className="mt-0.5 block text-[0.75rem] text-muted-foreground">Open on Alerts page</span>
                       </span>
-                      <span className={cn("shrink-0 rounded-full px-2 py-0.5 text-[0.75rem] font-semibold", alert.status === "resolved" ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300" : alert.status === "acknowledged" ? "bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300" : "bg-red-100 text-red-800 dark:bg-red-500/15 dark:text-red-300")}>{alert.status}</span>
                     </Link>
                   </li>
                 ))}

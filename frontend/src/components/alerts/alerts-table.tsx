@@ -23,6 +23,7 @@ interface AlertsTableProps {
   onAssign: (ids: string[], user: string | null) => void;
   onSilence: (ids: string[], hours: number) => void;
   onCreateRule: (alert: Alert) => void;
+  onCreateIncident: (alert: Alert) => void;
   onCopyLink: (alert: Alert) => void;
 }
 
@@ -80,7 +81,7 @@ function AssigneeCell({ assignee }: { assignee: string | null }) {
 
 function kebabItemsFor(
   alert: Alert,
-  actions: Pick<AlertsTableProps, "onAcknowledge" | "onResolve" | "onAssign" | "onSilence" | "onCreateRule" | "onCopyLink">,
+  actions: Pick<AlertsTableProps, "onAcknowledge" | "onResolve" | "onAssign" | "onSilence" | "onCreateRule" | "onCreateIncident" | "onCopyLink">,
 ): AlertMenuItem[] {
   return [
     { key: "ack", label: "Acknowledge", disabled: alert.status !== "firing", onSelect: () => actions.onAcknowledge([alert.id]) },
@@ -98,6 +99,7 @@ function kebabItemsFor(
       items: [1, 4, 24].map((hours) => ({ key: String(hours), label: hours === 1 ? "1 hour" : `${hours} hours`, onSelect: () => actions.onSilence([alert.id], hours) })),
     },
     { key: "resolve", label: "Resolve", disabled: alert.status === "resolved", onSelect: () => actions.onResolve([alert.id]) },
+    { key: "incident", label: "Create incident", onSelect: () => actions.onCreateIncident(alert) },
     { key: "rule", label: "Create alert rule", onSelect: () => actions.onCreateRule(alert) },
     { key: "copy", label: "Copy link", onSelect: () => actions.onCopyLink(alert) },
   ];

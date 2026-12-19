@@ -21,7 +21,8 @@ import {
   type IncidentSeverity,
 } from "@/mocks/incidents";
 import { useIncidents } from "@/hooks/useIncidents";
-import { SAMPLE_ALERTS, type AlertSeverity } from "@/mocks/alerts";
+import { listAlerts, type ApiAlert } from "@/lib/alerts-api";
+import { type AlertSeverity } from "@/mocks/alerts";
 import { cn } from "@/lib/utils";
 
 const TITLE_MAX = 120;
@@ -132,6 +133,7 @@ export function DeclareIncident() {
   const [submitted, setSubmitted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [apiAlerts, setApiAlerts] = useState<ApiAlert[]>([]);
 
   const channelsTouched = useRef(false);
   const lastSuggestion = useRef("");
@@ -143,11 +145,32 @@ export function DeclareIncident() {
 
   const needsCommander = severity === "SEV1" || severity === "SEV2";
 
-  /* Alert list: 12 most recent, filterable. */
-  const alertOptions = useMemo(
-    () => [...SAMPLE_ALERTS].sort((a, b) => b.epochMs - a.epochMs).slice(0, 12),
-    [],
-  );
+  useEffect(() => {
+    let cancelled = false;
+    void listAlerts()
+      .then((rows) => {
+        if (!cancelled) setApiAlerts(rows);
+      })
+      .catch(() => {
+        if (!cancelled) setApiAlerts([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  /* Alert list: 12 most recent real alerts, filterable. */
+  const alertOptions = useMemo(() => {
+    return [...apiAlerts]
+      .map((a) => ({
+        id: a.id,
+        name: a.ruleName || a.metricName,
+        severity: a.severity as AlertSeverity,
+        epochMs: Date.parse(a.openedAt) || 0,
+      }))
+      .sort((a, b) => b.epochMs - a.epochMs)
+      .slice(0, 12);
+  }, [apiAlerts]);
   const filteredAlerts = useMemo(() => {
     const query = alertQuery.trim().toLowerCase();
     if (!query) return alertOptions;
@@ -285,30 +308,34 @@ export function DeclareIncident() {
     if (needsCommander && !commander) { commanderTriggerRef.current?.focus(); }
   }, [title, severity, services.length, needsCommander, commander]);
 
-  const performDeclare = useCallback(() => {
+  const performDeclare = useCallback(async () => {
     if (severity === null) return;
     setSubmitting(true);
     const finalTags = tagsDraft.trim() ? [...tags, ...tagsDraft.split(",").map((tag) => tag.trim().toLowerCase()).filter(Boolean)].filter((tag, index, list) => list.indexOf(tag) === index).slice(0, TAG_MAX) : tags;
-    const id = declareIncident({
-      title: title.trim(),
-      severity,
-      services,
-      hosts: [],
-      impactSummary: impactSummary.trim(),
-      commander: commander || CURRENT_USER_NAME,
-      team,
-      assignee: assignee || null,
-      linkedAlertIds,
-      notifyChannels,
-      statusUpdate: statusUpdate.trim(),
-      tags: finalTags,
-    });
     try {
-      window.sessionStorage.setItem("nexus:incident-declared", id);
+      const id = await declareIncident({
+        title: title.trim(),
+        severity,
+        services,
+        hosts: [],
+        impactSummary: impactSummary.trim(),
+        commander: commander || CURRENT_USER_NAME,
+        team,
+        assignee: assignee || null,
+        linkedAlertIds,
+        notifyChannels,
+        statusUpdate: statusUpdate.trim(),
+        tags: finalTags,
+      });
+      try {
+        window.sessionStorage.setItem("nexus:incident-declared", id);
+      } catch {
+        /* sessionStorage unavailable — redirect still works */
+      }
+      router.push(`/operations/incidents/${id}`);
     } catch {
-      /* sessionStorage unavailable — redirect still works */
+      setSubmitting(false);
     }
-    router.push(`/operations/incidents/${id}`);
   }, [severity, tagsDraft, tags, declareIncident, title, services, impactSummary, commander, team, assignee, linkedAlertIds, notifyChannels, statusUpdate, router]);
 
   const submit = useCallback(() => {
@@ -574,7 +601,7 @@ export function DeclareIncident() {
                   return (
                     <label key={alert.id} htmlFor={`alert-${alert.id}`} className="flex h-11 cursor-pointer items-center gap-2.5 px-3 transition-colors hover:bg-muted/40 focus-within:bg-muted/40">
                       <input id={`alert-${alert.id}`} type="checkbox" checked={checked} onChange={() => toggleAlert(alert.id)} className="h-4 w-4 shrink-0 accent-primary" aria-label={`Link ${alert.id}`} />
-                      <span className="w-16 shrink-0 font-mono text-xs font-semibold text-foreground">{alert.id}</span>
+                      <span className="w-20 shrink-0 truncate font-mono text-xs font-semibold text-foreground" title={alert.id}>{alert.id.slice(0, 8)}</span>
                       <span className="min-w-0 flex-1 truncate text-sm text-foreground" title={alert.name}>{alert.name}</span>
                       <span className={cn("shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold", badge.className)}>{badge.label}</span>
                       <span className="w-16 shrink-0 text-right text-xs tabular-nums text-muted-foreground">{timeAgo(alert.epochMs)}</span>

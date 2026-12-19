@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { BellOff, FileDown, Plus, RotateCcw, SlidersHorizontal } from "lucide-react";
 
 import { PageHeader } from "@/components/layout/page-header";
@@ -17,8 +18,16 @@ import { NoisyRulesCard } from "@/components/alerts/noisy-rules-card";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { Alert, AlertSeverity, AlertStatus } from "@/mocks/alerts";
-import { DEFAULT_ALERTS_FILTERS, useAlerts, type AlertRangeKey } from "@/hooks/useAlerts";import { alertDuration, deriveAlertStats, formatDateTime, type AlertKpiKey, type AlertTabKey } from "@/utils/alertStats";
+import { DEFAULT_ALERTS_FILTERS, useAlerts, type AlertRangeKey } from "@/hooks/useAlerts";
+import { createIncident } from "@/lib/incidents-api";
+import { alertDuration, deriveAlertStats, formatDateTime, type AlertKpiKey, type AlertTabKey } from "@/utils/alertStats";
 import { cn } from "@/lib/utils";
+
+function severityToIncident(sev: AlertSeverity): "SEV1" | "SEV2" | "SEV3" | "SEV4" {
+  if (sev === "critical") return "SEV1";
+  if (sev === "warning") return "SEV2";
+  return "SEV4";
+}
 
 const TAB_ORDER: AlertTabKey[] = ["all", "firing", "acknowledged", "resolved", "silenced"];
 const TAB_LABELS: Record<AlertTabKey, string> = { all: "All", firing: "Firing", acknowledged: "Acknowledged", resolved: "Resolved", silenced: "Silenced" };
@@ -33,6 +42,7 @@ function isRange(value: string | null): value is AlertRangeKey {
 
 /** Operations > Alerts — KPIs, 24h trend, noisy rules, filterable table, detail drawer. */
 export function AlertsDashboard() {
+  const router = useRouter();
   const [filters, setFilters] = useState(DEFAULT_ALERTS_FILTERS);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [drawerId, setDrawerId] = useState<string | null>(null);
@@ -149,12 +159,38 @@ export function AlertsDashboard() {
     notify(message);
   };
 
+  const createIncidentFromAlert = useCallback(
+    (alert: Alert) => {
+      void (async () => {
+        try {
+          const created = await createIncident({
+            title: alert.name || alert.ruleName || "Alert incident",
+            severity: severityToIncident(alert.severity),
+            impact: alert.message,
+            affectedHosts: alert.host ? [alert.host] : [],
+            linkedAlertIds: [alert.id],
+          });
+          try {
+            window.sessionStorage.setItem("nexus:incident-declared", created.id);
+          } catch {
+            /* ignore */
+          }
+          router.push(`/operations/incidents/${created.id}`);
+        } catch {
+          notify("Could not create incident.");
+        }
+      })();
+    },
+    [notify, router],
+  );
+
   const tableActions = {
     onAcknowledge: (ids: string[]) => { acknowledge(ids); notify(ids.length === 1 ? `Alert ${ids[0]} acknowledged.` : `${ids.length} alerts acknowledged.`); },
     onResolve: (ids: string[]) => { resolve(ids); notify(ids.length === 1 ? `Alert ${ids[0]} resolved.` : `${ids.length} alerts resolved.`); },
     onAssign: (ids: string[], user: string | null) => { assign(ids, user); notify(user ? `Assigned ${user} → ${ids.length === 1 ? ids[0] : `${ids.length} alerts`}.` : `Assignee removed.`); },
     onSilence: (ids: string[], hours: number) => { silence(ids, hours); notify(`Silenced ${ids.length === 1 ? ids[0] : `${ids.length} alerts`} for ${hours}h.`); },
     onCreateRule: (alert: Alert) => notify(`Alert rule draft created from "${alert.ruleName}" (demo).`),
+    onCreateIncident: createIncidentFromAlert,
     onCopyLink: copyLink,
   };
 
@@ -332,6 +368,7 @@ export function AlertsDashboard() {
         onAcknowledge={(id) => { acknowledge([id]); notify(`Alert ${id} acknowledged.`); }}
         onAssign={(id, user) => { assign([id], user); notify(user ? `Assigned ${user} → ${id}.` : `Assignee removed from ${id}.`); }}
         onResolve={(id) => { resolve([id]); notify(`Alert ${id} resolved.`); }}
+        onCreateIncident={createIncidentFromAlert}
         onAddNote={(id, text) => { addNote(id, text); notify(`Note added to ${id}.`); }}
         onCopyLink={copyLink}
       />

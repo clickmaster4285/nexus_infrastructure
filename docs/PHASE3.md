@@ -374,6 +374,7 @@ Use `ssh -t` for any command with `sudo` (otherwise: `sudo: A terminal is requir
   - [x] **Piece 3:** Alerts API + Alerts page off mocks — [plan](superpowers/plans/2026-12-18-step3b-piece3-alerts-ui.md) — done 2026-12-18 (curl ack/silence/resolve; browser shows TESTING SERVER / VM CPU max high).
   - [x] **Piece 3b:** Alert Rules page off mocks — [plan](superpowers/plans/2026-12-18-step3b-alert-rules-ui.md) — done 2026-12-18 (approach A; browser + create UI; disk `device` eval fix).
   - [x] **Piece 4:** Trouble 2 s detail storage — [design](superpowers/specs/2026-12-19-step3b-piece4-trouble-detail.md) · [DIY plan](superpowers/plans/2026-12-19-step3b-piece4-trouble-detail.md) — done 2026-12-19 (approach A; agent **0.5.0**; core `SetStoreDetail` + trouble hub; VM ~2 s `metric_points` while firing, ~15 s after off).
+  - [x] **Incidents API (thin v1):** [design](superpowers/specs/2026-12-19-step3b-incidents-api.md) · [plan](superpowers/plans/2026-12-19-step3b-incidents-api.md) — done 2026-12-19 (`incidents` + links + timeline; `/api/incidents`; `useIncidents` off mocks; Alerts → Create incident).
 
 **Small issues left on purpose (fix when convenient)**  
 Also tracked in [BACKLOG.md](BACKLOG.md) (find → write → fix one at a time).

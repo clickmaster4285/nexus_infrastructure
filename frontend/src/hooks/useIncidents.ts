@@ -1,20 +1,28 @@
 /**
- * Incidents store hook — client-side companion to `mocks/incidents.ts`.
- * 200–400ms async fetch with loading/error/success states; error state
- * reachable via `?incidentsError=1` in the URL (first attempt fails, Retry
- * succeeds). Actions mutate the module store (`mocks/incidents.ts`) and the
- * local state together, so Declare → detail redirects stay consistent.
- * To swap in a real API, replace `fetchIncidents` + the `mutateIncidents`
- * calls — the types and the incidents shape stay the same.
+ * Incidents from `GET /api/incidents`. Return shape matches the old mock hook
+ * so dashboards stay unchanged. Postmortem / action items are local stubs (v1).
+ *
+ * Error state: `?incidentsError=1` forces the first load to fail (Retry works).
  */
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
-  CURRENT_USER_NAME, SERVICE_HOSTS, fetchIncidents, isOpenIncident, makeTimelineEntry, mutateIncidents,
-  nextIncidentId, appendIncidentToStore,
-  type DeclareIncidentInput, type Incident, type IncidentRestoreSnapshot, type IncidentSeverity, type IncidentStatus, type IncidentTimelineEntry,
+  createIncident,
+  listIncidents,
+  patchIncident,
+  type ApiIncident,
+  type ApiIncidentTimelineEntry,
+} from "@/lib/incidents-api";
+import {
+  type DeclareIncidentInput,
+  type Incident,
+  type IncidentRestoreSnapshot,
+  type IncidentSeverity,
+  type IncidentStatus,
+  type IncidentTimelineEntry,
+  type TimelineEntryType,
 } from "@/mocks/incidents";
 
 export type IncidentsStatus = "loading" | "error" | "success";
@@ -22,7 +30,7 @@ export type IncidentsStatus = "loading" | "error" | "success";
 export interface UseIncidentsResult {
   incidents: Incident[];
   status: IncidentsStatus;
-  /** Re-runs the mock fetch (used by the error state's Retry button). */
+  /** Re-runs the fetch (used by the error state's Retry button). */
   reload: () => void;
   acknowledge: (ids: string[]) => void;
   resolve: (ids: string[]) => void;
@@ -31,28 +39,55 @@ export interface UseIncidentsResult {
   changeStatus: (ids: string[], status: IncidentStatus) => void;
   escalate: (ids: string[]) => void;
   addUpdate: (id: string, text: string, type: "update" | "note" | "status") => void;
-  declareIncident: (input: DeclareIncidentInput) => string;
+  /** Creates via API; returns the new id (await this before navigating). */
+  declareIncident: (input: DeclareIncidentInput) => Promise<string>;
   toggleActionItem: (incidentId: string, itemId: string) => void;
-  /** Restore previous values captured before a bulk action (Undo toast). */
   restore: (snapshot: IncidentRestoreSnapshot[]) => void;
-  /** Move a postmortem from None to Draft with a template outline. */
   startPostmortem: (id: string) => void;
 }
 
-const cloneIncident = (incident: Incident): Incident => ({
-  ...incident,
-  affectedServices: [...incident.affectedServices],
-  affectedHosts: [...incident.affectedHosts],
-  linkedAlertIds: [...incident.linkedAlertIds],
-  tags: [...incident.tags],
-  timeline: incident.timeline.map((entry) => ({ ...entry })),
-  postmortem: { ...incident.postmortem, actionItems: incident.postmortem.actionItems.map((item) => ({ ...item })) },
-});
+const EMPTY_POSTMORTEM = {
+  status: "None" as const,
+  summary: "",
+  rootCause: "",
+  impact: "",
+  actionItems: [] as Incident["postmortem"]["actionItems"],
+};
 
-const delay = () => 200 + Math.random() * 200;
+const TIMELINE_TYPES = new Set<TimelineEntryType>(["created", "acknowledged", "update", "escalated", "resolved"]);
+
+function mapTimelineEntry(e: ApiIncidentTimelineEntry): IncidentTimelineEntry {
+  const epochMs = Date.parse(e.at) || Date.now();
+  const type = (TIMELINE_TYPES.has(e.type as TimelineEntryType) ? e.type : "update") as TimelineEntryType;
+  return { id: e.id, at: e.at, epochMs, type, author: e.author, text: e.text };
+}
+
+function mapApiIncident(a: ApiIncident): Incident {
+  return {
+    id: a.id,
+    title: a.title,
+    severity: a.severity,
+    status: a.status,
+    commander: a.commander,
+    assignee: a.assignee || null,
+    team: a.team,
+    affectedServices: a.affectedServices ?? [],
+    affectedHosts: a.affectedHosts ?? [],
+    linkedAlertIds: a.linkedAlertIds ?? [],
+    impact: a.impact,
+    startedAt: a.startedAt,
+    acknowledgedAt: a.acknowledgedAt,
+    resolvedAt: a.resolvedAt,
+    rootCause: a.rootCause || "Under investigation.",
+    timeline: (a.timeline ?? []).map(mapTimelineEntry),
+    postmortem: { ...EMPTY_POSTMORTEM },
+    tags: a.tags ?? [],
+  };
+}
 
 /**
- * Mock incidents store hook. Mirrors `useAlerts` — see there for the pattern.
+ * Incidents page data from the API. Same actions as the mock hook where the
+ * server supports them; postmortem helpers are no-ops until a later piece.
  */
 export function useIncidents(): UseIncidentsResult {
   const [incidents, setIncidents] = useState<Incident[]>([]);
@@ -60,168 +95,155 @@ export function useIncidents(): UseIncidentsResult {
   const attemptRef = useRef(0);
 
   const load = useCallback(() => {
+    let cancelled = false;
     setStatus("loading");
     const attempt = attemptRef.current;
     attemptRef.current += 1;
+
     const forcedError = typeof window !== "undefined" && window.location.search.includes("incidentsError=1");
-    const timer = window.setTimeout(() => {
-      if (forcedError && attempt === 0) {
+    if (forcedError && attempt === 0) {
+      setIncidents([]);
+      setStatus("error");
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    void listIncidents()
+      .then((rows) => {
+        if (cancelled) return;
+        setIncidents(rows.map(mapApiIncident));
+        setStatus("success");
+      })
+      .catch(() => {
+        if (cancelled) return;
         setIncidents([]);
         setStatus("error");
-        return;
-      }
-      fetchIncidents().then((list) => {
-        setIncidents(list);
-        setStatus("success");
       });
-    }, delay());
-    return () => window.clearTimeout(timer);
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => load(), [load]);
 
-  const applyToLocal = useCallback((ids: string[], patch: (incident: Incident) => Partial<Incident> | null, entries: (incident: Incident) => IncidentTimelineEntry[]) => {
-    setIncidents((current) =>
-      current.map((incident) => {
-        if (!ids.includes(incident.id)) return incident;
-        const partial = patch(incident);
-        if (!partial) return incident;
-        return { ...incident, ...partial, timeline: [...incident.timeline, ...entries(incident)] };
-      }),
-    );
+  const runPatch = useCallback(
+    async (ids: string[], body: Parameters<typeof patchIncident>[1]) => {
+      await Promise.all(ids.map((id) => patchIncident(id, body)));
+      load();
+    },
+    [load],
+  );
+
+  const acknowledge = useCallback(
+    (ids: string[]) => {
+      // No dedicated ack endpoint — move open incidents to Identified (sets acknowledged_at on server).
+      void runPatch(
+        ids.filter((id) => {
+          const inc = incidents.find((i) => i.id === id);
+          return inc && inc.status !== "Resolved";
+        }),
+        { status: "Identified" },
+      );
+    },
+    [incidents, runPatch],
+  );
+
+  const resolve = useCallback(
+    (ids: string[]) => {
+      void runPatch(ids, { status: "Resolved" });
+    },
+    [runPatch],
+  );
+
+  const assign = useCallback(
+    (ids: string[], person: string | null) => {
+      void runPatch(ids, { assignee: person });
+    },
+    [runPatch],
+  );
+
+  const changeSeverity = useCallback(
+    (ids: string[], severity: IncidentSeverity) => {
+      void runPatch(ids, { severity });
+    },
+    [runPatch],
+  );
+
+  const changeStatus = useCallback(
+    (ids: string[], next: IncidentStatus) => {
+      void runPatch(ids, { status: next });
+    },
+    [runPatch],
+  );
+
+  const escalate = useCallback((_ids: string[]) => {
+    // No escalate API in v1 — timeline-only escalate comes later.
   }, []);
-
-  const acknowledge = useCallback((ids: string[]) => {
-    const build = (): IncidentTimelineEntry => makeTimelineEntry("acknowledged", CURRENT_USER_NAME, `${CURRENT_USER_NAME.split(" ")[0]} acknowledged via dashboard.`);
-    mutateIncidents(
-      ids,
-      (incident) => (isOpenIncident(incident) && incident.acknowledgedAt == null ? { acknowledgedAt: new Date().toISOString() } : null),
-      () => [build()],
-    );
-    applyToLocal(
-      ids,
-      (incident) => (isOpenIncident(incident) && incident.acknowledgedAt == null ? { acknowledgedAt: new Date().toISOString() } : null),
-      () => [build()],
-    );
-  }, [applyToLocal]);
-
-  const resolve = useCallback((ids: string[]) => {
-    const build = (): IncidentTimelineEntry => makeTimelineEntry("resolved", CURRENT_USER_NAME, "Service restored and metrics back within SLO; incident resolved.");
-    mutateIncidents(
-      ids,
-      (incident) => (isOpenIncident(incident) ? { status: "Resolved" as IncidentStatus, resolvedAt: new Date().toISOString() } : null),
-      () => [build()],
-    );
-    applyToLocal(
-      ids,
-      (incident) => (isOpenIncident(incident) ? { status: "Resolved" as IncidentStatus, resolvedAt: new Date().toISOString() } : null),
-      () => [build()],
-    );
-  }, [applyToLocal]);
-
-  const assign = useCallback((ids: string[], person: string | null) => {
-    const build = (): IncidentTimelineEntry => makeTimelineEntry("update", CURRENT_USER_NAME, person ? `Assigned to ${person}.` : "Assignee removed.");
-    mutateIncidents(ids, () => ({ assignee: person }), () => [build()]);
-    applyToLocal(ids, () => ({ assignee: person }), () => [build()]);
-  }, [applyToLocal]);
-
-  const changeSeverity = useCallback((ids: string[], severity: IncidentSeverity) => {
-    const build = (): IncidentTimelineEntry => makeTimelineEntry("update", CURRENT_USER_NAME, `Severity changed to ${severity}.`);
-    mutateIncidents(ids, () => ({ severity }), () => [build()]);
-    applyToLocal(ids, () => ({ severity }), () => [build()]);
-  }, [applyToLocal]);
-
-  const changeStatus = useCallback((ids: string[], next: IncidentStatus) => {
-    const build = (): IncidentTimelineEntry => makeTimelineEntry(next === "Resolved" ? "resolved" : "update", CURRENT_USER_NAME, `Status changed to ${next}.`);
-    const patch = (incident: Incident): Partial<Incident> => ({ status: next, resolvedAt: next === "Resolved" ? new Date().toISOString() : incident.resolvedAt });
-    mutateIncidents(ids, patch, () => [build()]);
-    applyToLocal(ids, patch, () => [build()]);
-  }, [applyToLocal]);
-
-  const escalate = useCallback((ids: string[]) => {
-    const build = (): IncidentTimelineEntry => makeTimelineEntry("escalated", CURRENT_USER_NAME, "Escalated to secondary responder; impact confirmed beyond initial scope.");
-    mutateIncidents(ids, () => ({}), () => [build()]);
-    applyToLocal(ids, () => ({}), () => [build()]);
-  }, [applyToLocal]);
 
   const addUpdate = useCallback((id: string, text: string, type: "update" | "note" | "status") => {
+    // No notes API yet — local timeline only until refresh.
     const label = type === "note" ? "Internal note" : type === "status" ? "Status update" : "Update posted";
-    const build = (): IncidentTimelineEntry => makeTimelineEntry("update", CURRENT_USER_NAME, `${label}: ${text}`);
-    mutateIncidents([id], () => ({}), () => [build()]);
-    applyToLocal([id], () => ({}), () => [build()]);
-  }, [applyToLocal]);
-
-  const declareIncident = useCallback((input: DeclareIncidentInput): string => {
-    const id = nextIncidentId();
     const now = Date.now();
-    const incident: Incident = {
-      id,
-      title: input.title.trim(),
-      severity: input.severity,
-      status: "Investigating",
-      commander: input.commander,
-      assignee: input.assignee,
-      team: input.team,
-      affectedServices: [...input.services],
-      affectedHosts: input.hosts.length ? [...input.hosts] : input.services.flatMap((service) => SERVICE_HOSTS[service] ?? []),
-      linkedAlertIds: [...input.linkedAlertIds],
-      impact: input.impactSummary.trim() || "Impact under assessment.",
-      startedAt: new Date(now).toISOString(),
-      acknowledgedAt: null,
-      resolvedAt: null,
-      rootCause: "Under investigation.",
-      timeline: [
-        { id: `${id}-tl-created`, at: new Date(now).toISOString(), epochMs: now, type: "created", author: CURRENT_USER_NAME, text: "Incident declared; responders paged." },
-        ...(input.statusUpdate.trim()
-          ? [{ id: `${id}-tl-status`, at: new Date(now + 1).toISOString(), epochMs: now + 1, type: "update" as const, author: CURRENT_USER_NAME, text: `Status update: ${input.statusUpdate.trim()}` }]
-          : []),
-      ],
-      postmortem: { status: "None", summary: "", rootCause: "", impact: "", actionItems: [] },
-      tags: [...input.tags],
+    const entry: IncidentTimelineEntry = {
+      id: `local-${now}`,
+      at: new Date(now).toISOString(),
+      epochMs: now,
+      type: "update",
+      author: "you",
+      text: `${label}: ${text}`,
     };
-    appendIncidentToStore(incident);
-    setIncidents((current) => [cloneIncident(incident), ...current]);
-    return id;
+    setIncidents((current) =>
+      current.map((incident) => (incident.id === id ? { ...incident, timeline: [...incident.timeline, entry] } : incident)),
+    );
   }, []);
 
-  const toggleActionItem = useCallback((incidentId: string, itemId: string) => {
-    const toggle = (incident: Incident): Partial<Incident> => ({
-      postmortem: {
-        ...incident.postmortem,
-        actionItems: incident.postmortem.actionItems.map((item) => (item.id === itemId ? { ...item, done: !item.done } : item)),
-      },
-    });
-    mutateIncidents([incidentId], toggle, () => []);
-    applyToLocal([incidentId], toggle, () => []);
-  }, [applyToLocal]);
+  const declareIncident = useCallback(
+    async (input: DeclareIncidentInput): Promise<string> => {
+      const created = await createIncident({
+        title: input.title.trim(),
+        severity: input.severity,
+        commander: input.commander,
+        assignee: input.assignee,
+        team: input.team,
+        impact: input.impactSummary.trim() || "Impact under assessment.",
+        affectedServices: [...input.services],
+        affectedHosts: [...input.hosts],
+        linkedAlertIds: [...input.linkedAlertIds],
+        tags: [...input.tags],
+      });
+      load();
+      return created.id;
+    },
+    [load],
+  );
 
-  const restore = useCallback((snapshot: IncidentRestoreSnapshot[]) => {
-    const byId = new Map(snapshot.map((item) => [item.id, item]));
-    const patch = (incident: Incident): Partial<Incident> | null => byId.get(incident.id) ?? null;
-    const ids = snapshot.map((item) => item.id);
-    mutateIncidents(ids, patch, () => []);
-    applyToLocal(ids, patch, () => []);
-  }, [applyToLocal]);
+  const toggleActionItem = useCallback((_incidentId: string, _itemId: string) => {
+    // Postmortem not persisted in v1.
+  }, []);
 
-  const startPostmortem = useCallback((id: string) => {
-    const entry = (): IncidentTimelineEntry => makeTimelineEntry("update", CURRENT_USER_NAME, "Postmortem drafted from template.");
-    const patch = (incident: Incident): Partial<Incident> => ({
-      postmortem: {
-        status: "Draft",
-        summary: incident.postmortem.summary || `Summary: ${incident.title}. Impact: ${incident.impact}`,
-        rootCause: incident.postmortem.rootCause === "" ? incident.rootCause : incident.postmortem.rootCause,
-        impact: incident.postmortem.impact || incident.impact,
-        actionItems: incident.postmortem.actionItems.length
-          ? incident.postmortem.actionItems
-          : [
-              { id: `${id}-ai-1`, text: "Confirm and document final root cause", owner: incident.commander, due: new Date(Date.now() + 7 * 24 * 60 * 60_000).toISOString().slice(0, 10), done: false },
-              { id: `${id}-ai-2`, text: "Add regression test for the failure mode", owner: "Nina Park", due: new Date(Date.now() + 14 * 24 * 60 * 60_000).toISOString().slice(0, 10), done: false },
-            ],
-      },
-    });
-    mutateIncidents([id], patch, () => [entry()]);
-    applyToLocal([id], patch, () => [entry()]);
-  }, [applyToLocal]);
+  const restore = useCallback(
+    (snapshot: IncidentRestoreSnapshot[]) => {
+      void (async () => {
+        await Promise.all(
+          snapshot.map((item) =>
+            patchIncident(item.id, {
+              status: item.status,
+              severity: item.severity,
+              assignee: item.assignee,
+            }),
+          ),
+        );
+        load();
+      })();
+    },
+    [load],
+  );
+
+  const startPostmortem = useCallback((_id: string) => {
+    // Postmortem not persisted in v1.
+  }, []);
 
   return {
     incidents,

@@ -70,6 +70,40 @@ type EnrollmentToken struct {
 	CreatedAt  pgtype.Timestamptz `json:"created_at"`
 }
 
+type Incident struct {
+	ID               pgtype.UUID        `json:"id"`
+	Title            string             `json:"title"`
+	Severity         string             `json:"severity"`
+	Status           string             `json:"status"`
+	Commander        string             `json:"commander"`
+	Assignee         pgtype.Text        `json:"assignee"`
+	Team             string             `json:"team"`
+	Impact           string             `json:"impact"`
+	RootCause        string             `json:"root_cause"`
+	AffectedServices []string           `json:"affected_services"`
+	AffectedHosts    []string           `json:"affected_hosts"`
+	Tags             []string           `json:"tags"`
+	StartedAt        pgtype.Timestamptz `json:"started_at"`
+	AcknowledgedAt   pgtype.Timestamptz `json:"acknowledged_at"`
+	ResolvedAt       pgtype.Timestamptz `json:"resolved_at"`
+	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
+}
+
+type IncidentAlert struct {
+	IncidentID pgtype.UUID `json:"incident_id"`
+	AlertID    pgtype.UUID `json:"alert_id"`
+}
+
+type IncidentTimelineEntry struct {
+	ID         pgtype.UUID        `json:"id"`
+	IncidentID pgtype.UUID        `json:"incident_id"`
+	At         pgtype.Timestamptz `json:"at"`
+	Type       string             `json:"type"`
+	Author     string             `json:"author"`
+	Text       string             `json:"text"`
+}
+
 type MetricPoint struct {
 	Time       pgtype.Timestamptz `json:"time"`
 	ResourceID pgtype.UUID        `json:"resource_id"`

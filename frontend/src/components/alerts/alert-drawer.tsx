@@ -22,6 +22,7 @@ interface AlertDrawerProps {
   onAcknowledge: (id: string) => void;
   onAssign: (id: string, user: string | null) => void;
   onResolve: (id: string) => void;
+  onCreateIncident: (alert: Alert) => void;
   onAddNote: (id: string, note: string) => void;
   onCopyLink: (alert: Alert) => void;
 }
@@ -61,7 +62,7 @@ function SummaryRow({ label, children }: { label: string; children: React.ReactN
 }
 
 /** Right-side alert detail drawer (30rem, full-screen on mobile). */
-export function AlertDrawer({ alert, onClose, onAcknowledge, onAssign, onResolve, onAddNote, onCopyLink }: AlertDrawerProps) {
+export function AlertDrawer({ alert, onClose, onAcknowledge, onAssign, onResolve, onCreateIncident, onAddNote, onCopyLink }: AlertDrawerProps) {
   const [note, setNote] = useState("");
   const drawerRef = useRef<HTMLDivElement | null>(null);
   const open = alert != null;
@@ -153,6 +154,9 @@ export function AlertDrawer({ alert, onClose, onAcknowledge, onAssign, onResolve
             </Select>
             <Button onClick={() => onResolve(alert.id)} disabled={alert.status === "resolved"} >
               Resolve
+            </Button>
+            <Button variant="outline" onClick={() => onCreateIncident(alert)}>
+              Create incident
             </Button>
           </div>
         </header>
